@@ -1,5 +1,8 @@
 import { Chiptune } from "./chiptune.js";
 
+import { PHARMACY_TRACK } from "./score.js";
+const hasScore = mode => mode === "outbound" || mode === "return" || mode === "pharmacy";
+
 export class Sound {
   constructor(effectsOn = true, musicOn = true) {
     this.effectsOn = effectsOn;
@@ -36,7 +39,7 @@ export class Sound {
   }
   setScene(mode, night) {
     if (mode === this.mode && night === this.night) return;
-    if (mode !== "outbound" && mode !== "return") this.score?.pause();
+    if (!hasScore(mode)) this.score?.pause();
     else if (this.mode !== "paused") {
       this.startBar = mode === "return" ? 8 : 0;
       this.score?.reset(this.startBar);
@@ -45,12 +48,12 @@ export class Sound {
     this.night = night;
   }
   music(heat) {
-    if (!this.musicOn || this.ctx?.state !== "running" || (this.mode !== "outbound" && this.mode !== "return")) return;
+    if (!this.musicOn || this.ctx?.state !== "running" || !hasScore(this.mode)) return;
     if (!this.score) {
       this.score = new Chiptune(this.ctx);
       this.score.reset(this.startBar);
     }
-    this.score.update(this.night, heat);
+    this.score.update(this.night, heat, this.mode === "pharmacy" ? PHARMACY_TRACK : undefined);
   }
   tone(hz,end,len,type="square",vol=.15,delay=0){
     if(!this.effectsOn || !this.ctx || this.ctx.state!=="running")return;
@@ -70,6 +73,12 @@ export class Sound {
     }else if(id==="horn"||id==="spin"){
       this.tone(242,174,.30,"sawtooth",.20);this.tone(310,228,.27,"square",.105);
       if(id==="spin")this.tone(640,82,.38,"triangle",.23,.09);
+    }else if(id==="tag"){
+      this.tone(1010,680,.045,"square",.09);this.tone(430,360,.06,"triangle",.1,.025);
+    }else if(id==="toss"){
+      this.tone(280,460,.09,"triangle",.11);
+    }else if(id==="bear"){
+      this.tone(116,42,.30,"sawtooth",.19);this.tone(73,38,.25,"triangle",.2);
     }else if(id==="shot"){
       this.tone(550,119,.075,"square",.13);
     }else if(id==="ping"){

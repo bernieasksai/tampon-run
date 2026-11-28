@@ -153,8 +153,8 @@ export class Chiptune {
     if (step % 2 === 0) this.drum("hat", when, offbeat ? .105 : .064, offbeat && step === 14 ? 1 : 2.35);
     else if (heat >= 2 && step % 4 === 3) this.drum("hat", when, .055, 2.7);
   }
-  update(night, heat) {
-    const track = TRACKS[night], now = this.ctx.currentTime;
+  update(night, heat, track = TRACKS[night]) {
+    const now = this.ctx.currentTime;
     if (!this.mix) this.openMix(track, now);
     // Stay on the audio clock across dropped animation frames without firing a burst of late notes.
     this.step = Math.max(this.step, Math.ceil((now - this.origin) / this.tickLength));

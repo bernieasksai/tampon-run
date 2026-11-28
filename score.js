@@ -89,3 +89,21 @@ export const TRACKS = [
            ["Dm",7],["Bb",8],["Gm",9],["A7",3],["Dm",4],["F",5],["Gm",9],["A7",10]]
   })
 ];
+
+// A checkout-scanner call and response over a bouncing frozen-food-aisle bass line.
+export const PHARMACY_TRACK = track({
+  name:"Unexpected Item", bpm:146, duty:.25, swing:.11,
+  bass:"0..4 .2.0 4..2 .10.", kick:"x... ..x. x... .x..", arp:[2,0,3,1],
+  phrases:[
+    "A4 . E5 E5  . C5 - .  G4 A4 . C5  E5 - . .",
+    "D5 . F5 F5  . D5 - .  A4 C5 . A4  F4 - . .",
+    "G4 . D5 D5  . B4 - .  D5 E5 . B4  G4 - . .",
+    "B4 . D5 G#5  . E5 - .  D5 B4 . G#4  E5 - - .",
+    "E5 - G5 .  C6 . A5 .  E5 - C5 .  A4 C5 E5 .",
+    "F5 - A5 .  C6 . A5 .  F5 E5 D5 .  A4 . D5 .",
+    "G5 - B5 .  D6 . B5 .  G5 - D5 .  B4 D5 G5 .",
+    "B5 . G#5 E5  . D5 E5 .  B4 G#4 B4 .  E5 - - ."
+  ],
+  form:[["Am",0],["Dm",1],["G",2],["E7",3],["Am",0],["F",1],["G",2],["E7",3],
+    ["Am",4],["Dm",5],["G",6],["E7",7],["Am",4],["F",5],["G",6],["E7",7]]
+});
