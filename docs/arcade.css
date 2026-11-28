@@ -244,10 +244,12 @@ canvas {
 }
 
 .start-group {
-  display:flex;
-  flex-direction:column;
+  display:grid;
+  grid-template-columns:repeat(2,1fr);
   align-items:center;
-  gap:13px;
+  justify-items:start;
+  width:max-content;
+  gap:9px 12px;
   margin-top:clamp(17px,3.2cqw,34px);
   margin-left:2px;
 }
@@ -1183,22 +1185,28 @@ body.in-game {
   flex:none;
 }
 
-.start-group {
-  display:grid;
-  grid-template-columns:auto auto;
-  justify-items:start;
-  align-items:center;
-  gap:9px 14px;
+.start-group .action {
+  width:100%;
+  white-space:nowrap;
 }
-.enter-hint {
-  grid-column:1;
-  justify-self:center;
+.cover[data-saved=true] #new-game {
+  color:var(--ivory);
+  border-color:#71828a;
+  background:#1a2833f2;
+}
+.cover[data-saved=true] #new-game:hover { background:#293d48; }
+.start-group .action:disabled {
+  color:#a7adb7;
+  border:1px dashed #697480;
+  background:#151c26e8;
+  transform:none;
+  box-shadow:none;
 }
 .garage-link {
   display:inline-flex;
   align-items:center;
   gap:6px;
-  min-height:40px;
+  min-height:44px;
   padding:5px 10px;
   border:1px solid #76818b;
   border-radius:2px;
@@ -1208,6 +1216,26 @@ body.in-game {
 }
 .garage-link:hover { background:#293845; }
 .garage-link i { width:13px; height:13px; color:var(--aqua); }
+#reset-dialog {
+  width:min(25rem,calc(100% - 28px));
+  padding:clamp(18px,4vw,28px);
+  border:1px solid #72828a;
+  border-top:3px solid var(--coral);
+  background:var(--panel);
+  color:var(--ivory);
+  box-shadow:0 8px 0 #080c13;
+}
+#reset-dialog::backdrop { background:#070e18d9; }
+#reset-heading {
+  margin:0;
+  font:400 clamp(24px,5vw,34px)/1.12 var(--pixel);
+  text-transform:uppercase;
+}
+#reset-detail { margin:12px 0 22px; color:#cfdbdc; font-size:15px; line-height:1.5; }
+.reset-actions { display:flex; flex-wrap:wrap; gap:12px; }
+.reset-actions button { min-height:44px; }
+.reset-actions .action { font-size:17px; padding:9px 13px; }
+.reset-actions .garage-link { padding:9px 14px; }
 .bounty-tip {
   display:flex;
   gap:9px;
@@ -1381,9 +1409,8 @@ body.in-game {
 .garage .text-button { margin-top:8px; }
 
 @media (max-width:660px) {
-  .start-group { gap:6px; grid-template-columns:1fr; }
+  .start-group { gap:7px; }
   .start-group .action { min-height:44px; }
-  .garage-link { min-height:34px; font-size:11px; }
 }
 
 @media (any-pointer:coarse), (max-width:760px), (max-height:560px) and (max-width:1000px) {
@@ -1435,6 +1462,12 @@ body.in-game {
 
 @media (orientation:landscape) and (max-height:580px) and (any-pointer:coarse),
        (orientation:landscape) and (max-height:560px) and (max-width:1000px) {
+  body:not(.in-game) .mast-inner { height:44px; }
+  body:not(.in-game) .page { padding-top:8px; }
+  body:not(.in-game) .cabinet { align-self:start; }
+  .screen[data-mode=title] { flex:none; aspect-ratio:auto; height:clamp(210px,calc(100dvh - 116px),400px); }
+  .cover .title-art { width:auto; max-width:100%; max-height:23dvh; }
+  .start-group { margin-top:9px; gap:6px 10px; }
   .in-game .mast-inner { height:33px; }
   .in-game .mast .tool { height:27px; }
   .in-game .machine { grid-template-rows:minmax(0,1fr); }

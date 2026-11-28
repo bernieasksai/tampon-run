@@ -3,6 +3,8 @@ Your girl's monthly "friend" is visiting, and it's not gonna be easy to get her 
 
 [Play Tampon Run](https://bernieasksai.github.io/tampon-run/)
 
+Choose **New Game** to start Night 1 at Harbor Row. If you already have a campaign, you can keep it or confirm a fresh start with an empty garage. Your best score and audio settings carry over. **Continue** starts at the beginning of your saved night with your garage cash and installed upgrades. Saves stay in the browser where you play.
+
 ## Inside the pharmacy
 
 Each night starts with a call from Lucy, the driver’s Latina girlfriend. Ask which tampons she needs, then grab the keys. Her shopping list stays on the dashboard. On the final 36 meters of the outbound trip the coupe signals, pulls up to the pharmacy door and parks itself.

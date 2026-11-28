@@ -1,5 +1,5 @@
 import { Run, GANGSTER_BOUNTIES, PACK_COST, playing, viewport } from "./engine.js";
-import { ROUTES, PARTS, FLOW_PACKS, readProfile, updateProfile, installPart, completeRoute } from "./campaign.js";
+import { ROUTES, PARTS, FLOW_PACKS, PROFILE_KEY, LEGACY_PROFILE_KEY, readProfile, updateProfile, startCampaign, installPart, completeRoute } from "./campaign.js";
 import { Controls } from "./controls.js";
 import { renderStreet, paintPack } from "./street.js";
 import { drawMap, icon, setIcon } from "./interface-art.js";
@@ -12,6 +12,7 @@ const $ = id => document.getElementById(id);
 const street = $("street"), map = $("map"), screen = $("screen");
 const cover = $("cover"), hud = $("road-hud"), overlay = $("overlay");
 const primary = $("primary-action"), secondary = $("secondary-action");
+const newGameButton = $("new-game"), continueButton = $("continue-game"), resetDialog = $("reset-dialog");
 const pauseButton = $("pause-button"), soundButton = $("sound-button"), fullButton = $("fullscreen-button");
 const musicButton = $("music-button");
 const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -19,7 +20,8 @@ let storage;
 try { storage = window.localStorage; } catch {}
 function read(k, fallback) { try { return storage.getItem(k) ?? fallback; } catch { return fallback; } }
 function write(k, v) { try { storage.setItem(k, String(v)); } catch {} }
-let profile = readProfile(storage);
+let campaignStorage = storage;
+let profile = readProfile(campaignStorage);
 let best = Math.max(0, Number(read("midnight-tamponrun-best",0)) || 0);
 const oldAudio = read("midnight-tamponrun-audio","on");
 const audio = new Sound(read("midnight-tamponrun-sfx",oldAudio) !== "off", read("midnight-tamponrun-music",oldAudio) !== "off");
@@ -75,10 +77,19 @@ for (const pack of FLOW_PACKS) {
 }
 
 let pendingProfile = Promise.resolve();
-function mutateProfile(change) {
-  const write = pendingProfile.then(() => updateProfile(storage, profile, change));
-  pendingProfile = write.then(saved => { profile = saved.profile; });
-  return write.then(saved => saved.result);
+function mutateProfile(change, expectedId = profile.campaignId) {
+  const write = pendingProfile.then(async () => {
+    if (profile.campaignId !== expectedId) return false;
+    const saved = await updateProfile(campaignStorage, profile, change);
+    if (saved.replaced) syncProfile(saved.profile);
+    else {
+      profile = saved.profile;
+      if (!saved.persisted) campaignStorage = undefined;
+    }
+    return saved.result;
+  });
+  pendingProfile = write;
+  return write;
 }
 function updateAudioButtons() {
   soundButton.setAttribute("aria-pressed",String(audio.effectsOn));
@@ -118,19 +129,39 @@ async function openGarage() {
   const previous = game.mode;
   await pendingProfile;
   if (game.mode !== previous) return;
-  profile = readProfile(storage,profile);
+  profile = readProfile(campaignStorage,profile);
   game.reset(profile.selected,profile.parts); game.mode = "garage";
   refresh(true);
+}
+async function startFromMenu(mode, fresh = false, expectedId = profile.campaignId) {
+  if (fresh || !expectedId) {
+    const created = await mutateProfile(startCampaign, expectedId);
+    if (!created || game.mode !== mode) return;
+  }
+  game.start(profile.selected,profile.parts);
+  refresh(true);
+}
+let resetTargetId;
+async function chooseNewGame() {
+  audio.unlock();
+  await pendingProfile;
+  if (game.mode !== "title" || resetDialog.open) return;
+  profile = readProfile(campaignStorage,profile);
+  if (!profile.campaignId) return startFromMenu("title",true);
+  resetTargetId = profile.campaignId;
+  const night = "Night " + (profile.selected+1) + " · " + ROUTES[profile.selected].name;
+  setText($("reset-detail"),"Replace your save at "+night+"? You’ll start Night 1 with $0 in the garage and no upgrades. Your best score stays.");
+  resetDialog.showModal();
 }
 async function mainAction() {
   audio.unlock();
   const previous = game.mode;
   if (previous === "garage" || previous === "title") await pendingProfile;
-  if (game.mode !== previous) return;
+  if (game.mode !== previous || resetDialog.open) return;
   switch (game.mode) {
     case "title": case "garage":
-      profile = readProfile(storage,profile);
-      game.start(profile.selected,profile.parts); break;
+      profile = readProfile(campaignStorage,profile);
+      return startFromMenu(previous);
     case "lost":
       game.start(game.night,profile.parts); break;
     case "call": case "request": game.answerLucy(); break;
@@ -147,18 +178,30 @@ async function titleScreen() {
   await pendingProfile;
   if (game.mode !== previous) return;
   game.title(profile.selected, profile.parts); refresh(true);
-  $("start").focus({preventScroll:true});
+  (profile.campaignId ? continueButton : newGameButton).focus({preventScroll:true});
 }
 function togglePause() {
   if (playing(game.mode)) game.pause();
   else if (game.mode === "paused") { audio.unlock(); game.resume(); }
   refresh(true);
 }
-$("start").addEventListener("click",mainAction); $("open-garage").addEventListener("click",openGarage);
+newGameButton.addEventListener("click",chooseNewGame);
+continueButton.addEventListener("click",mainAction);
+$("keep-save").addEventListener("click",() => resetDialog.close());
+$("replace-save").addEventListener("click",() => {
+  if (!resetDialog.open || game.mode !== "title") return;
+  resetDialog.close();
+  startFromMenu("title",true,resetTargetId);
+});
+$("open-garage").addEventListener("click",openGarage);
 primary.addEventListener("click",mainAction); secondary.addEventListener("click",titleScreen);
 pauseButton.addEventListener("click",togglePause);
 window.addEventListener("keydown", event => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (resetDialog.open) {
+    if (event.repeat && (event.key === "Enter" || event.code === "Space")) event.preventDefault();
+    return;
+  }
   if (game.mode==="shelf") {
     const digit=/^(?:Digit|Numpad)([123])$/.exec(event.code);
     if (digit) { event.preventDefault(); if (!event.repeat) selectPack(FLOW_PACKS[Number(digit[1])-1]); }
@@ -166,8 +209,10 @@ window.addEventListener("keydown", event => {
     return;
   }
   if (event.code === "Enter" || event.code === "NumpadEnter") {
-    if (event.target instanceof HTMLButtonElement && event.target.getClientRects().length &&
-        ![primary,$("start")].includes(event.target)) return;
+    if (event.target instanceof HTMLButtonElement && event.target.getClientRects().length && event.target !== primary) {
+      if (event.repeat) event.preventDefault();
+      return;
+    }
     if (!playing(game.mode)) { event.preventDefault(); if (!event.repeat) mainAction(); }
     return;
   }
@@ -186,10 +231,23 @@ function suspend() {
 window.addEventListener("blur",suspend);
 document.addEventListener("visibilitychange",() => { if (document.hidden) suspend(); });
 window.matchMedia("(orientation:landscape)").addEventListener("change",() => { controls.clear(); accumulator = 0; });
-window.addEventListener("storage",() => {
-  profile = readProfile(storage,profile);
-  if (game.mode === "garage") { garageOptions(); updateScore(); }
-  else if (game.mode === "title") { game.title(profile.selected,profile.parts); modeUI(); updateScore(); routeUI(); }
+function syncProfile(next) {
+  const replaced = next.campaignId !== profile.campaignId;
+  profile = next;
+  if (replaced || game.mode === "title") {
+    if (replaced && resetDialog.open) resetDialog.close();
+    game.title(profile.selected,profile.parts);
+    refresh(true);
+    setObjectives();
+  } else if (game.mode === "garage") {
+    game.reset(profile.selected,profile.parts); game.mode = "garage";
+    garageOptions(); setObjectives(); refresh(true);
+  }
+}
+window.addEventListener("storage",event => {
+  if (campaignStorage && (event.key === PROFILE_KEY || event.key === LEGACY_PROFILE_KEY || event.key === null)) {
+    syncProfile(readProfile(campaignStorage));
+  }
 });
 
 function gauge(id, count, max, on, off, word) {
@@ -238,7 +296,6 @@ function setObjectives() {
     : game.mode === "store" ? "“Yep, "+order.id+" flow. Those are the ones. Gracias, amor!”"
     : game.pack ? "“I left the porch light on. See you in a minute.”"
     : game.mode==="title" || game.mode==="call" || game.mode==="garage" ? "“"+game.route.hello+"”" : "“"+game.route.request+"”");
-  setText($("district-title"),"Night "+(game.night+1)+" · "+game.route.name+", ME");
   const shop=game.shop;
   const shopGoal = shop && ({exit:"Head to the next aisle",pack:"Find the tampon shelf",choose:"Choose "+wanted,register:"Take the "+order.id+"-flow pack to checkout"})[shop.phase];
   const beforeOrder=["title","garage","call"].includes(game.mode);
@@ -249,7 +306,14 @@ function setObjectives() {
   setText($("night-hud"),shop ? (shop.roomIndex+1)+"/3" : "N"+(game.night+1));
   setText($("destination-name"),shop ? shop.room.name.toUpperCase() : game.mode==="parking" ? "AUTO-PARK" : game.pack ? "HOME" : "PHARMACY");
   setIcon($("dest-icon"),game.pack ? "home" : "cross");
-  setText($("start-label"),profile.cleared ? "Start night "+(profile.selected+1) : "Start run");
+  if (game.mode === "title") {
+    const saved = Boolean(profile.campaignId);
+    cover.dataset.saved = String(saved);
+    continueButton.disabled = !saved;
+    continueButton.title = saved ? "Continue from the start of Night "+(profile.selected+1) : "Start a new game to create a save";
+    const saveLabel = campaignStorage ? "Saved · " : "This session · ";
+    setText($("district-title"),(saved ? saveLabel : "")+"Night "+(game.night+1)+" · "+game.route.name+", ME");
+  }
 }
 function garageOptions() {
   const picker = $("night-picker"), parts = $("parts-list");
@@ -264,6 +328,7 @@ function garageOptions() {
     button.setAttribute("aria-label","Night "+(i+1)+" · "+route.name+(button.disabled ? " · locked" : ""));
     button.textContent = "Night "+(i+1)+(button.disabled ? " 🔒" : i < profile.cleared ? " ✓" : "");
     button.addEventListener("click",async () => {
+      if (i === profile.selected) return;
       await mutateProfile(p => { if (i <= p.cleared) p.selected = i; });
       if (game.mode !== "garage") return;
       game.reset(profile.selected,profile.parts); game.mode = "garage";
