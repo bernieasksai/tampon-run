@@ -1,0 +1,403 @@
+import { ROUTES } from "./campaign.js";
+import { clamp, hitTime } from "./geometry.js";
+import { Pharmacy } from "./pharmacy.js";
+export { clamp } from "./geometry.js";
+
+export const LEG = ROUTES[0].meters;
+export const MAX_HULL = 4;
+export const PACK_COST = 799;
+export const PLAYER_Y = 186;
+export const ROAD = { left: 58, right: 262, lanes: [83, 133, 187, 237] };
+export const GANGSTER_BOUNTIES = {
+  ram: { label: "Ram bounty", cents: 1000, points: 250 },
+  shot: { label: "Shot bounty", cents: 500, points: 125 }
+};
+const HAZARDS = [
+  { at: 40, kind: "grandma", side: 1 }, { at: 152, kind: "cat", side: -1 },
+  { at: 259, kind: "dog", side: 1 }, { at: 381, kind: "grandma", side: -1 },
+  { at: 479, kind: "dog", side: -1 }, { at: 567, kind: "cat", side: 1 },
+  { at: 694, kind: "grandma", side: 1 }, { at: 760, kind: "dog", side: -1 }
+];
+const HORN_RANGE = 77;
+export const driving = mode => mode === "outbound" || mode === "return";
+export const playing = mode => driving(mode) || mode === "pharmacy";
+export const hostile = a => a.kind === "cop" || a.kind === "gang";
+export const civilian = a => a.kind === "grandma" || a.kind === "cat" || a.kind === "dog";
+
+export function viewport(width, height) {
+  const scale = Math.min(height / 256, width / 250);
+  const w = Math.max(1, Math.round(width / scale));
+  const h = Math.max(256, Math.round(height / scale));
+  const top = -Math.round((h - 256) * .70);
+  return { w, h, top, bottom: top + h };
+}
+
+export class Run {
+  constructor(random = Math.random) {
+    this.random = random;
+    this.viewTop = 0;
+    this.viewBottom = 256;
+    this.reset();
+    this.mode = "title";
+  }
+  reset(night = 0, parts = []) {
+    this.night = clamp(Math.trunc(night), 0, ROUTES.length - 1);
+    this.route = ROUTES[this.night];
+    this.length = this.route.meters;
+    this.bumper = parts.includes("bumper");
+    this.rapid = parts.includes("loader");
+    this.maxHull = MAX_HULL + Number(parts.includes("armor"));
+    Object.assign(this, {
+      mode: "outbound", previous: null, shop: null, leg: 0, dist: 0, speed: 15,
+      x: 180, vx: 0, lean: 0, time: 0, points: 0, hull: this.maxHull, cash: 2000,
+      pack: false, heat: 0, blasted: 0, dodged: 0, bumps: 0,
+      bounties: 0, bountyCash: 0, grannies: 0, wrecks: 0, offRoad: 0, settled: false,
+      aimX: 0, aimY: -1, shotTimer: 0, muzzle: 0, barrel: 1,
+      invul: 1.2, drag: 0, cooldown: 0, ring: 0, shake: 0,
+      actors: [], stripes: [], sparks: [], shots: [], explosions: [], popups: [], events: [],
+      nextEnemy: 48, nextCar: 8, nextCrew: 19, crossIndex: 0, enemyIndex: 0, crewIndex: 0
+    });
+  }
+  start(night = 0, parts = []) {
+    this.reset(night, parts);
+    this.notice("Night " + (this.night + 1) + " · " + this.route.name, "start");
+  }
+  title(night = 0, parts = []) {
+    this.reset(night, parts);
+    this.mode = "title";
+  }
+  pause() {
+    if (playing(this.mode)) { this.previous = this.mode; this.mode = "paused"; }
+  }
+  resume() {
+    if (this.mode === "paused") this.mode = this.previous;
+  }
+  enterPharmacy() {
+    if (this.mode !== "entrance" && this.mode !== "shopRetry") return false;
+    const bear = this.shop?.hasBear;
+    this.shop = new Pharmacy(this.random, this.night, (text, sound) => this.notice(text, sound), bear);
+    this.mode = "pharmacy";
+    return true;
+  }
+  buy() {
+    if (this.mode !== "store" || this.shop?.result !== "checkout" || this.pack || this.cash < PACK_COST) return false;
+    this.cash -= PACK_COST;
+    this.points += this.shop.points;
+    this.shop = null;
+    Object.assign(this, {
+      mode: "return", leg: 1, dist: 0, pack: true, speed: 15, vx: 0, lean: 0, x: 211,
+      nextEnemy: 32, nextCar: 12, nextCrew: 27, crossIndex: 0, enemyIndex: 0, crewIndex: 0, invul: 1.5,
+      heat: 2, actors: [], stripes: [], sparks: [], shots: [], explosions: [], popups: [],
+      aimX: 0, aimY: -1, shotTimer: 0, muzzle: 0, ring: 0, cooldown: 0, drag: 0
+    });
+    this.points += 250;
+    this.notice("Pack secured · Head home", "buy");
+    return true;
+  }
+  notice(text = "", sound = "", credit = 0) {
+    this.events.push({ text, sound, credit });
+  }
+  score() {
+    return Math.max(0, Math.floor(this.points + (this.shop?.points || 0) + this.dist + this.leg * this.length));
+  }
+  reachStop() {
+    if (!driving(this.mode)) return;
+    this.dist = this.length;
+    this.speed = this.vx = this.ring = this.muzzle = 0;
+    this.actors = []; this.shots = []; this.popups = [];
+    if (!this.pack) { this.mode = "entrance"; this.notice("", "arrive"); }
+    else { this.mode = "won"; this.points += this.hull * 75; this.notice("", "win"); }
+  }
+  spawnCivilian(hazard) {
+    const dir = this.leg ? -hazard.side : hazard.side;
+    const pace = { grandma: 28, cat: 49, dog: 42 }[hazard.kind];
+    const y = this.viewTop - 14;
+    this.stripes.push({y});
+    this.actors.push({ kind: hazard.kind, x: dir > 0 ? 55 : 265, y, dx: pace * dir, dir, age: 0 });
+  }
+  spawnCrew() {
+    const lane = this.crewIndex === 0 ? (this.x < 160 ? 1 : 2) : Math.floor(this.random() * 4);
+    const sidewalk = this.crewIndex % 3 === 1;
+    let x = ROAD.lanes[lane];
+    if (sidewalk) {
+      const left = (Math.floor(this.crewIndex / 3) + this.leg) % 2 === 0;
+      x = left ? ROAD.left - 10 : ROAD.right + 10;
+    }
+    const direction = x < 160 ? 1 : -1;
+    const y = this.viewTop - 11;
+    this.actors.push({ kind: "gangster", x, y, dir: direction, homeX: x, age: 0, sidewalk });
+    if (this.night === 1 && this.crewIndex % 2 === 1) {
+      const second = ROAD.lanes[(lane + 1) % 4];
+      this.actors.push({ kind: "gangster", x: second, y: y - 16, dir: -direction, homeX: second, age: 0 });
+    }
+    this.crewIndex++;
+    this.nextCrew = this.dist + this.route.crew + this.random() * 24;
+  }
+  spawnCar() {
+    const lane = Math.floor(this.random() * 4);
+    this.actors.push({
+      kind: "traffic", x: ROAD.lanes[lane], y: this.viewTop - 24,
+      hp: 2, oncoming: lane < 2, paint: Math.floor(this.random() * 3), pace: 23 + 7 * this.random(), age: 0
+    });
+    this.nextCar = this.dist + this.route.traffic - 15 + this.random() * 34;
+  }
+  spawnEnemy() {
+    const kind = (this.enemyIndex + this.leg) % 2 ? "gang" : "cop";
+    const dir = this.x > 160 ? -1 : 1;
+    const x = clamp(this.x + dir * (28 + this.random() * 29), 77, 243);
+    const vehicle = (type, px) => ({ kind: type, x: px, y: type === "cop" ? this.viewBottom + 18 : this.viewTop - 20,
+      hp: type === "cop" ? 2 : 3, age: 0, pace: 39 + this.random() * 6, kick: 0, flash: 0 });
+    this.actors.push(vehicle(kind, x));
+    if (this.night === 2 && this.enemyIndex % 3 === 1) this.actors.push(vehicle("cop", 320 - x));
+    if (this.enemyIndex === 0 && this.leg === 0) this.notice("Cruiser on your tail!", "siren");
+    this.enemyIndex++;
+    this.heat = Math.min(3, Math.max(this.heat, 1 + this.leg + Number(this.dist > 360 || this.night === 2)));
+    this.nextEnemy = this.dist + this.route.pursuit - 10 - this.leg * 15 + this.random() * 24;
+  }
+  burst(x, y, color, count = 10, energy = 1) {
+    for (let i = 0; i < count; i++) {
+      const angle = this.random() * Math.PI * 2;
+      const speed = (9 + this.random() * 42) * energy;
+      this.sparks.push({ x, y, dx: Math.cos(angle) * speed, dy: Math.sin(angle) * speed,
+        life: .23 + this.random() * .39, color });
+    }
+  }
+  popup(x, y, text, color) {
+    this.popups.push({ x, y, text, color, age: 0 });
+  }
+  aim(x, y) {
+    if (this.mode === "pharmacy") { this.shop.aim(x, y); return; }
+    const length = Math.hypot(x, y);
+    if (length > .06) { this.aimX = x / length; this.aimY = y / length; }
+  }
+  fire() {
+    if (this.mode === "pharmacy") { this.shop.fire(); return; }
+    if (!driving(this.mode) || this.shotTimer > .00001) return;
+    this.shotTimer = this.rapid ? .125 : .20;
+    this.muzzle = .065;
+    this.barrel = -this.barrel;
+    const side = this.rapid ? this.barrel * 2 : 0;
+    this.shots.push({ x: this.x + this.aimX * 10 - this.aimY * side,
+      y: PLAYER_Y + this.aimY * 10 + this.aimX * side,
+      dx: this.aimX * 343, dy: this.aimY * 343, age: 0 });
+    this.notice("", "shot");
+  }
+  wreck(a, curb = false) {
+    if (a.dead) return;
+    a.dead = true;
+    this.wrecks++;
+    const traffic = a.kind === "traffic";
+    const reward = traffic ? 0 : curb ? 150 : 175;
+    if (curb && !traffic) this.offRoad++;
+    if (traffic) this.heat = Math.min(3, this.heat + 1);
+    this.points += reward;
+    this.shake = Math.max(this.shake, .23);
+    this.explosions.push({ x: a.x, y: a.y, age: 0, seed: this.random() * 6.28 });
+    this.burst(a.x, a.y, "#ffd27e", 17, 1.9);
+    this.burst(a.x, a.y, "#ff7659", 10, 1.4);
+    if (reward) this.popup(a.x, a.y - 15, "+" + reward, "#ffe294");
+    const name = a.kind === "gang" ? "Gang van" : "Cruiser";
+    const message = curb ? name + " off road!" : name + " wrecked!";
+    this.notice(traffic ? "Traffic wreck · Heat up" : message + " +" + reward, "boom");
+  }
+  shove(a, horizontal, vertical = 0) {
+    a.spin = .001;
+    a.dx = horizontal;
+    a.dy = clamp(vertical, -27, 27);
+    this.burst(a.x, a.y, "#ffd481", 7);
+  }
+  blast() {
+    if (this.mode === "pharmacy") { this.shop.bash(); return; }
+    if (!driving(this.mode) || this.cooldown > .00001) return;
+    this.cooldown = 1.35;
+    this.ring = .46;
+    this.ringX = this.x; this.ringY = PLAYER_Y;
+    let hits = 0;
+    for (const a of this.actors) {
+      if (!hostile(a) || a.dead || a.spin || Math.hypot(a.x - this.x, a.y - PLAYER_Y) > HORN_RANGE) continue;
+      const side = Math.sign(a.x - this.x) || (a.x > 160 ? 1 : -1);
+      this.shove(a, side * (this.bumper ? 215 : 160), (a.y - PLAYER_Y) * .4);
+      this.points += 125; this.blasted++; hits++;
+    }
+    if (hits) {
+      this.shake = .14;
+      this.notice(hits === 1 ? "Spinout! +125" : "Double spin! +250", "spin");
+    } else this.notice("", "horn");
+  }
+  collectBounty(a, direction, reward) {
+    if (a.hit || a.dead) return;
+    a.hit = true; a.tumble = .001; a.dir = Math.sign(direction) || a.dir;
+    this.bounties++;
+    this.bountyCash += reward.cents;
+    this.cash += reward.cents;
+    this.points += reward.points;
+    const payout = "+$" + reward.cents / 100;
+    this.burst(a.x, a.y, "#89edc3", 8);
+    this.popup(a.x, a.y - 12, payout, "#8affc9");
+    this.notice(reward.label + "! " + payout + " / +" + reward.points, "cash", reward.cents);
+  }
+  hitTarget(a, shot) {
+    if (a.kind === "gangster") {
+      this.collectBounty(a, shot.dx, GANGSTER_BOUNTIES.shot);
+      return;
+    }
+    a.hp = (a.hp ?? (a.kind === "gang" ? 3 : 2)) - 1;
+    if (a.hp <= 0) { this.wreck(a); return; }
+    a.flash = .12;
+    a.kick = (a.kick || 0) + shot.dx * .21;
+    this.burst(a.x, a.y, "#ffe19e", 7);
+    this.notice("", "ping");
+  }
+  updateShots(dt) {
+    for (const shot of this.shots) {
+      const dx = shot.dx * dt, dy = shot.dy * dt;
+      let first, time = Infinity;
+      for (const a of this.actors) {
+        if (a.dead || a.hit || civilian(a)) continue;
+        const foot = a.kind === "gangster";
+        const hit = hitTime(shot.x, shot.y, dx, dy, a, foot ? 6 : 9, foot ? 7 : 14);
+        if (hit < time) { time = hit; first = a; }
+      }
+      if (first) { this.hitTarget(first, shot); shot.used = true; }
+      else { shot.x += dx; shot.y += dy; shot.age += dt; }
+    }
+    this.shots = this.shots.filter(s => !s.used && s.age < 1.45 && s.x > 7 && s.x < 313 &&
+      s.y > this.viewTop - 15 && s.y < this.viewBottom + 15);
+  }
+  collide(a) {
+    if (a.hit || a.dead || a.spin) return;
+    if (a.kind === "gangster") {
+      this.collectBounty(a, a.x - this.x, GANGSTER_BOUNTIES.ram);
+      return;
+    }
+    if (civilian(a)) {
+      a.hit = true; a.dx = (a.x >= this.x ? 1 : -1) * 104; a.dir = Math.sign(a.dx);
+      a.flee = .75; this.bumps++; this.points -= 35; this.drag = .75;
+      const line = { grandma: "Handbag to the hood!", cat: "Cat on the hood!", dog: "Dog steals a hubcap!" };
+      this.notice(line[a.kind] + " −35", "oops"); return;
+    }
+    const offset = a.x - this.x;
+    const side = Math.sign(offset) || Math.sign(this.vx);
+    const gangFlank = a.kind === "gang" && Math.abs(offset) >= 8;
+    const swipe = side * this.vx >= (this.bumper ? 21 : 43) && Math.abs(a.y - PLAYER_Y) < (this.bumper ? 26 : 21);
+    if (hostile(a) && (gangFlank || swipe)) {
+      const force = (this.bumper ? 182 : 128) + Math.abs(this.vx) * .36;
+      this.shove(a, side * force, -8);
+      this.points += 50; this.shake = .09;
+      this.notice(a.kind === "gang" ? "Gang van sideswipe! +50" : "Sideswipe! +50", "bash"); return;
+    }
+    if (this.invul > 0) return;
+    a.hit = true;
+    // A nose-to-nose van impact rebounds along the road. Only a lateral shove is a curb takedown.
+    if (a.kind === "gang") this.shove(a, 0, -27);
+    else this.shove(a, (side || 1) * (hostile(a) ? 115 : 60), 26);
+    this.hull--; this.invul = 1.8; this.drag = .62; this.shake = .26;
+    this.burst(this.x, PLAYER_Y - 5, "#ffbe78", 13);
+    this.notice(this.hull === 1 ? "Last heart!" : "Fender bender!", "hit");
+    if (this.hull <= 0) { this.mode = "lost"; this.speed = 0; this.notice("", "lose"); }
+  }
+  updateActor(a, dt, roadSpeed) {
+    if (a.dead) return;
+    a.age += dt;
+    if (a.spin) {
+      a.spin += dt; a.x += a.dx * dt; a.y += a.dy * dt;
+      if (hostile(a) && (a.x < ROAD.left - 6 || a.x > ROAD.right + 6)) this.wreck(a, true);
+      return;
+    }
+    if (a.tumble) {
+      a.tumble += dt; a.x += a.dir * 65 * dt; a.y += (roadSpeed + 24) * dt;
+      if (a.tumble > .47) a.dead = true;
+      return;
+    }
+    if (a.flash) a.flash = Math.max(0, a.flash - dt);
+    if (a.kick) { a.x += a.kick * dt; a.kick *= Math.exp(-5 * dt); }
+    const pedestrian = civilian(a);
+    if (pedestrian) {
+      a.x += a.dx * dt; a.y += roadSpeed * dt;
+      if (a.flee) a.flee = Math.max(0, a.flee - dt);
+    } else if (a.kind === "gangster") {
+      a.x = a.homeX + Math.sin(a.age * 1.7) * (a.sidewalk ? 3 : 8) * a.dir;
+      a.y += roadSpeed * dt;
+    } else if (a.kind === "traffic") {
+      a.y += (a.oncoming ? roadSpeed + a.pace : Math.max(15, roadSpeed - a.pace)) * dt;
+    } else {
+      if (a.kind === "cop") {
+        a.y -= (a.age < 4.6 ? a.pace : a.pace + 28) * dt;
+        if (a.y > PLAYER_Y - 26) a.x += clamp(this.x - a.x, -20, 20) * dt;
+      } else {
+        a.y += (roadSpeed * .70 + 19) * dt;
+        if (a.y > this.viewTop + 46 && a.y < PLAYER_Y + 13) a.x += clamp(this.x - a.x, -26, 26) * dt;
+      }
+      if (a.x < ROAD.left - 6 || a.x > ROAD.right + 6) { this.wreck(a, true); return; }
+    }
+    const small = pedestrian || a.kind === "gangster";
+    const halfW = small ? (a.kind === "grandma" ? 9 : 11) : 15;
+    if (Math.abs(a.x - this.x) < halfW && Math.abs(a.y - PLAYER_Y) < (small ? 14 : 24)) this.collide(a);
+    if (pedestrian && !a.counted && !a.hit && a.y >= PLAYER_Y + 17) {
+      a.counted = true; this.dodged++;
+      const near = Math.abs(a.x - this.x) < 34;
+      if (a.kind === "grandma") {
+        this.grannies++;
+        const bonus = near ? 150 : 75;
+        this.points += bonus; this.popup(a.x, a.y - 12, "+" + bonus, "#a9f2ea");
+        this.notice("Granny dodge! +" + bonus, "dodge");
+      } else {
+        this.points += near ? 50 : 20;
+        if (near) this.notice("Clean dodge! +50", "dodge");
+      }
+    }
+  }
+  tick(dt, input = {}) {
+    if (this.mode === "pharmacy") {
+      this.time += dt;
+      this.shop.tick(dt, input);
+      if (this.shop.result) this.mode = this.shop.result === "checkout" ? "store" : "shopRetry";
+      return;
+    }
+    if (!driving(this.mode)) return;
+    this.time += dt;
+    for (const key of ["invul", "drag", "cooldown", "ring", "shake", "shotTimer", "muzzle"]) {
+      this[key] = Math.max(0, this[key] - dt);
+    }
+    const throttle = clamp(input.throttle ?? (Number(!!input.gas) - Number(!!input.brake)), -1, 1);
+    const targetSpeed = this.drag > 0 ? 10 : 21 + throttle * (throttle > 0 ? 13 : 12);
+    const delta = (targetSpeed < this.speed ? 60 : 45) * dt;
+    this.speed += clamp(targetSpeed - this.speed, -delta, delta);
+    this.dist += this.speed * dt;
+    const roadSpeed = this.speed * 4;
+    const steer = clamp(input.steer ?? (Number(!!input.right) - Number(!!input.left)), -1, 1);
+    if (input.steer !== undefined) this.vx = steer * (152 + this.speed * .38);
+    else {
+      const target = steer * (111 + this.speed * .35);
+      this.vx += clamp(target - this.vx, -560 * dt, 560 * dt);
+    }
+    this.lean += (steer - this.lean) * Math.min(1, dt * 15);
+    this.x = clamp(this.x + this.vx * dt, ROAD.left + 8, ROAD.right - 8);
+    if (input.aimX || input.aimY) this.aim(input.aimX || 0, input.aimY || 0);
+    if (input.fire) this.fire();
+    if (input.horn) this.blast();
+    if (this.dist >= this.length) { this.reachStop(); return; }
+    if (this.dist >= this.nextCar && this.dist < this.length - 40) this.spawnCar();
+    if (this.dist >= this.nextEnemy && this.dist < this.length - 55) this.spawnEnemy();
+    if (this.dist >= this.nextCrew && this.dist < this.length - 49) this.spawnCrew();
+    const cross = HAZARDS[this.crossIndex];
+    if (cross && this.dist >= cross.at && this.dist < this.length - 35) {
+      this.spawnCivilian(cross); this.crossIndex++;
+    }
+    this.updateShots(dt);
+    for (const stripe of this.stripes) stripe.y += roadSpeed * dt;
+    for (const a of this.actors) {
+      this.updateActor(a, dt, roadSpeed);
+      if (!driving(this.mode)) break;
+    }
+    this.actors = this.actors.filter(a => !a.dead && a.y > this.viewTop - 66 && a.y < this.viewBottom + 52 &&
+      a.x > 9 && a.x < 311 && !(a.spin > 2.4));
+    this.stripes = this.stripes.filter(s => s.y < this.viewBottom + 29);
+    for (const e of this.explosions) { e.age += dt; e.y += roadSpeed * dt * .46; }
+    this.explosions = this.explosions.filter(e => e.age < .9);
+    for (const p of this.popups) { p.age += dt; p.y -= 13 * dt; }
+    this.popups = this.popups.filter(p => p.age < .72);
+    for (const s of this.sparks) { s.x += s.dx * dt; s.y += s.dy * dt; s.dy += 28 * dt; s.life -= dt; }
+    this.sparks = this.sparks.filter(s => s.life > 0);
+  }
+}
