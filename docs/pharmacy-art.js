@@ -1,5 +1,6 @@
 import { DEPARTMENTS, SHOP_WIDTH as W, SHOP_HEIGHT as H, SIGN_REACH, SIGN_HALF_ANGLE, pharmacyCamera } from "./pharmacy.js";
-import { sprite, seeded } from "./street.js";
+import { sprite, seeded, drawShelfPack } from "./street.js";
+import { FLOW_PACKS } from "./campaign.js";
 
 const ink="#202a35", cream="#f8edce", mint="#8ff9dd", coral="#ff8c82";
 function box(c,color,x,y,w,h) {c.fillStyle=color;c.fillRect(Math.round(x),Math.round(y),w,h);}
@@ -58,7 +59,6 @@ const polar=sprite([
   "...khhccckkkhhhhkkkchhcwwk.......","...khccck..kkhhk...khcccwk.......","..kcwwwk...kccck...kcwwwck.......",
   "..kknnkk..kknnkk...kknnnkk......."
 ],{k:"#354655",h:"#869faa",c:"#b9d1d3",w:"#f3f0da",L:"#fffbe5",u:"#c9ccc1",e:"#21343f",n:"#354450"});
-const pinkPack=sprite([".kkkkkkkkkkk.","kppppppppppPk","kPPPPPPPPPPPk","kpwwwPPPPPPPk","kpwPwwwwwwppk","kppPPPPPPpppk","kppHHwwHHpppk","kpppppppppppk",".kkkkkkkkkkk."],{k:"#75465d",p:"#e97e9f",P:"#ffacc7",w:"#fff6dd",H:"#c45e8c"});
 const terrains=new Map();
 
 function rack(c,s,index,type) {
@@ -200,12 +200,17 @@ function thrown(c,o){
 }
 function marker(c,shop,still){
   const {x,y}=shop.target,open=shop.phase!=="fight",tick=still?0:Math.sin(shop.time*4);
-  if(!open && shop.roomIndex===2){c.drawImage(pinkPack,x-6,y-7);return;}
+  if(shop.roomIndex===2){
+    const shelf=shop.room.exit;
+    box(c,"#37424d",shelf.x-24,shelf.y-11,48,11);
+    box(c,"#d4c5ad",shelf.x-25,shelf.y-3,50,3);
+    FLOW_PACKS.forEach((p,i)=>drawShelfPack(c,p,shelf.x-23+i*15,shelf.y-12));
+    if(!open)return;
+  }
   if(!open){box(c,"#89525a",x-15,y-4,30,4);for(let i=-12;i<=12;i+=8)box(c,"#ffc290",x+i,y-4,3,4);return;}
   ring(c,mint,x,y,14+tick*1.5,7+tick);ring(c,"#548c89",x,y,17,9);
-  if(shop.phase==="pack")c.drawImage(pinkPack,x-6,y-10+Math.round(tick));
-  else {line(c,cream,x-4,y-1,x,y-5,2);line(c,cream,x,y-5,x+4,y-1,2);}
-  plaque(c,shop.phase==="exit"?"NEXT AISLE":shop.phase==="pack"?"PINK BOX":"CHECKOUT",x,y-23,mint);
+  line(c,cream,x-4,y-1,x,y-5,2);line(c,cream,x,y-5,x+4,y-1,2);
+  plaque(c,shop.phase==="exit"?"NEXT AISLE":shop.phase==="register"?"CHECKOUT":"TAMPONS",x,y-23,mint);
 }
 function effect(c,e) {
   const t=e.age/e.life;

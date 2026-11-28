@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {Run, PACK_COST} from "../docs/engine.js";
+import {Run, PACK_COST, PARK_LEAD, PARK_X, ROAD} from "../docs/engine.js";
+import {FLOW_PACKS, ROUTES} from "../docs/campaign.js";
 import {hitTime} from "../docs/geometry.js";
 import {Pharmacy, CLOSING_TIME, SHOP_HEARTS, pharmacyCamera} from "../docs/pharmacy.js";
 import {Sound} from "../docs/sound.js";
@@ -10,8 +11,10 @@ const dt=1/120;
 function enter(bear=false,night=0) {
   const g=new Run(()=>bear ? .2 : .8);
   g.start(night);
-  g.dist=g.length-.02;
+  g.answerLucy(); g.answerLucy();
+  g.dist=g.finishDistance-.02;
   g.tick(dt);
+  while(g.mode==="parking") g.tick(dt);
   assert.equal(g.mode,"entrance");
   assert.equal(g.buy(),false);
   assert.ok(g.enterPharmacy());
@@ -36,27 +39,82 @@ function shoppingInput(shop) {
     fire:!!nearest,horn:!!nearest&&Math.hypot(nearest.x-p.x,nearest.y-p.y)<33};
 }
 
-test("three real encounters, the pink box and the till gate every road trip",()=>{
+test("three real encounters, Lucy’s chosen pack and the till gate every road trip",()=>{
   for(const night of [0,1,2])for(const bear of [false,true]){
     const g=enter(bear,night),shop=g.shop, phases=new Set(), bears=new Set();
     g.hull=2;
     assert.equal(g.enterPharmacy(),false);
-    while(g.mode==="pharmacy"){
+    while(g.mode==="pharmacy" || g.mode==="shelf"){
       phases.add(shop.roomIndex+"/"+shop.phase);
+      if(g.mode==="shelf"){
+        const time=shop.time;
+        g.tick(120);
+        for(const other of FLOW_PACKS.filter(p=>p!==g.route.order)) {
+          assert.equal(g.choosePack(other.id),false);assert.equal(g.buy(),false);
+          assert.equal(shop.pickedFlow,null);assert.equal(g.cash,2000);assert.equal(g.mode,"shelf");
+        }
+        assert.equal(shop.time,time);
+        assert.ok(g.choosePack(g.route.order.id));
+        assert.equal(g.choosePack(g.route.order.id),false);
+        continue;
+      }
       for(const e of shop.enemies)if(e.kind==="bear")bears.add(e);
       g.tick(dt,shoppingInput(shop));
     }
     assert.equal(g.mode,"store");
-    assert.deepEqual([...phases],["0/fight","0/exit","1/fight","1/exit","2/fight","2/pack","2/register"]);
+    assert.deepEqual([...phases],["0/fight","0/exit","1/fight","1/exit","2/fight","2/pack","2/choose","2/register"]);
     assert.equal(bears.size,Number(bear));
     assert.ok(shop.time>=55 && shop.time<100);
     assert.equal(shop.cleared,3);
     assert.equal(g.cash,2000);assert.equal(g.pack,false);assert.equal(g.hull,2);
     assert.ok(g.buy());assert.equal(g.buy(),false);
+    assert.equal(g.boughtFlow,g.route.order.id);
     assert.equal(g.cash,2000-PACK_COST);assert.equal(g.points,250+shop.points);
     assert.equal(g.mode,"return");assert.equal(g.hull,2);
     g.dist=g.length-.02;g.tick(dt);
     assert.equal(g.mode,"won");
+  }
+});
+test("every night waits for Lucy’s two lines and pins its own order through retries",()=>{
+  const g=new Run(()=>.8);
+  for(const [night,flow] of ["light","medium","heavy"].entries()){
+    g.start(night,["armor"]);assert.equal(g.mode,"call");assert.match(g.route.hello,/tampons/i);
+    const untouched=[g.dist,g.time,g.cash,g.hull];
+    g.tick(100,{gas:true,fire:true});assert.equal(g.enterPharmacy(),false);
+    g.answerLucy();assert.equal(g.mode,"request");assert.equal(g.route.order.id,flow);
+    assert.match(g.route.request,new RegExp(flow+" flow","i"));
+    g.tick(100,{gas:true});assert.deepEqual([g.dist,g.time,g.cash,g.hull],untouched);
+    g.answerLucy();assert.equal(g.mode,"outbound");g.tick(dt);assert.ok(g.dist>0);
+    g.reachStop();g.tick(6);g.enterPharmacy();
+    const s=g.shop;assert.equal(s.order.id,flow);
+    assert.equal(g.choosePack(flow),false);s.time=CLOSING_TIME;g.tick(dt);
+    assert.ok(g.enterPharmacy());assert.equal(g.shop.order,s.order);assert.equal(g.shop.pickedFlow,null);
+    assert.equal(g.hull,5);
+  }
+});
+test("auto-parking takes over early from either edge, signals a turn and stops at the storefront",()=>{
+  for(const [night,startX] of [[0,ROAD.left+8],[1,180],[2,ROAD.right-8]]) {
+    const g=new Run(()=>.5);g.start(night);g.answerLucy();g.answerLucy();
+    const finish=ROUTES[night].meters;
+    g.x=startX;g.hull=2;g.dist=g.finishDistance-.1;
+    g.tick(dt);assert.equal(g.mode,"parking");assert.equal(g.dist,finish-PARK_LEAD);
+    assert.equal(g.x,startX);assert.equal(g.enterPharmacy(),false);
+    const before=g.time;
+    g.pause();g.tick(30);assert.equal(g.time,before);g.resume();
+    const sabotage={steer:-1,throttle:-1,fire:true,horn:true};
+    let maxTurn=0, previous=g.dist;
+    while(g.mode==="parking"){
+      g.fire();g.blast();g.tick(dt,sabotage);
+      maxTurn=Math.max(maxTurn,Math.abs(g.parking.angle));
+      assert.ok(g.dist>=previous && g.dist<=finish);
+      assert.ok(g.x>=Math.min(startX,PARK_X)-.001 && g.x<=Math.max(startX,PARK_X)+.001);
+      previous=g.dist;
+    }
+    assert.ok(maxTurn>.03);assert.equal(g.mode,"entrance");assert.equal(g.speed,0);
+    assert.equal(g.x,PARK_X);assert.equal(Math.abs(g.parking.angle),0);assert.equal(g.dist,finish);
+    assert.equal(g.hull,2);assert.equal(g.cash,2000);assert.equal(g.shots.length,0);assert.equal(g.blasted,0);
+    assert.equal(g.events.filter(e=>e.sound==="arrive").length,1);
+    assert.ok(g.enterPharmacy());
   }
 });
 test("pharmacy retries reset only the store, and paused or hidden play cannot run the closing clock",()=>{

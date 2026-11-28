@@ -1,4 +1,5 @@
-import { PLAYER_Y, ROAD, civilian } from "./engine.js";
+import { PLAYER_Y, PARK_X, ROAD, civilian } from "./engine.js";
+import { FLOW_PACKS } from "./campaign.js";
 
 const TILE_W = 768, TILE_H = 186, SHIFT = (TILE_W - 320) / 2;
 const boardCache = new Map();
@@ -69,15 +70,28 @@ const lookout = sprite([
   "....kbbkkbbk....","....kbBk.kBk....","....kBBk.kBBk...","...kLLLk.kLLLk.."
 ], { k:"#241c32",p:"#b23d85",P:"#fa6aaf",t:"#c89673",l:"#f0be93",
      G:"#a1f4dc",g:"#304d58",q:"#57405b",Q:"#e589c7",b:"#354157",B:"#45536a",L:"#9ea3ae" });
-const packSprite=sprite([
+const packRows=[
 ".........kkkkkkkkkkkkkkkkkkk....",".......kkwwwwwwwwwwwwwwwwggk....",".....kkwwwwwwwwwwwwwwwwwggbk....",
 "....kgggggggggggggggggggbbbk....","....ktTTTTTTTTTTTTTTTTTTbBbk....","....ktTTTwwwwTTTTTTTTTTTbBbk....",
 "....ktTTwTTTTwTTTTTTTTTTbBbk....","....ktTTTwTTTwTTpTTTTTTTbBbk....","....ktTTTTwwwwpppTTTTTTTbBbk....",
 "....ktTTTTTTTpppTTTTTTTTbBbk....","....ktTTTTTTpTTTTTTTTTTTbBbk....","....ktTTTTTTTTTTTTTTTTTTbBbk....",
 "....kwwwwwwwwwwwwwwwwwwwbBbk....","....kwkkkkkkkkkkkkkkwwwwbBbk....","....kwwwwwwwwwwwwwwwwwwwbBk.....",
-"....kpppppppppppppppppppbk......","....kkkkkkkkkkkkkkkkkkkkk......."],
-{k:"#252a3e",w:"#f7e5cb",g:"#c5c5b4",t:"#e45172",T:"#f77790",p:"#b33865",b:"#597878",B:"#71a4a1"});
-export function paintPack(canvas) { canvas.width=packSprite.width;canvas.height=packSprite.height;canvas.getContext("2d").drawImage(packSprite,0,0); }
+"....kpppppppppppppppppppbk......","....kkkkkkkkkkkkkkkkkkkkk......."];
+const packSprites = new Map(FLOW_PACKS.map(pack => {
+  const art = sprite(packRows,{k:"#252a3e",w:"#f7e5cb",g:"#c5c5b4",t:pack.base,T:pack.color,p:pack.shade,b:pack.shade,B:pack.base});
+  const c = art.getContext("2d");
+  for (let i=0; i<pack.drops; i++) {
+    R(c,"#fff5df",19+i*2,6,1,2);
+    R(c,pack.shade,19+i*2,8,1,1);
+  }
+  return [pack.id,art];
+}));
+export function paintPack(canvas, pack=FLOW_PACKS[1]) {
+  const art=packSprites.get(pack.id);
+  canvas.width=art.width; canvas.height=art.height;
+  canvas.getContext("2d").drawImage(art,0,0);
+}
+export function drawShelfPack(c, pack, x, y) { c.drawImage(packSprites.get(pack.id),x,y,15,9); }
 
 const roofs = [
  ["#26323d","#354452","#50606b","#303d49"],["#3d3445","#514354","#6f5866","#3e3446"],
@@ -141,7 +155,7 @@ function lamp(c,x,y,dir) {
 }
 const signLetters = {
   A:[2,5,7,5,5],B:[6,5,6,5,6],C:[3,4,4,4,3],D:[6,5,5,5,6],E:[7,4,6,4,7],
-  F:[7,4,6,4,4],I:[7,2,2,2,7],K:[5,6,4,6,5],L:[4,4,4,4,7],M:[5,7,7,5,5],
+  F:[7,4,6,4,4],H:[5,5,7,5,5],I:[7,2,2,2,7],K:[5,6,4,6,5],L:[4,4,4,4,7],M:[5,7,7,5,5],
   N:[5,7,7,7,5],O:[2,5,5,5,2],P:[6,5,6,4,4],R:[6,5,6,5,5],S:[3,4,2,1,6],
   T:[7,2,2,2,2],U:[5,5,5,5,7],X:[5,5,2,5,5],Y:[5,5,2,2,2]
 };
@@ -296,16 +310,45 @@ function cone(c,x,y) {
 }
 function stop(c,s) {
   const y=PLAYER_Y-(s.length-s.dist)*4;
-  if(y<s.viewTop-55||y>s.viewBottom+20)return;
-  const finished=s.leg===1; const color=finished?"#ff929a":"#79edda";
+  if(y<s.viewTop-70||y>s.viewBottom+65)return;
+  if(s.leg===0) { pharmacyFront(c,Math.round(y)); return; }
+  const color="#ff929a";
   R(c,"#333b45",247,y-23,15,47);
   for(let i=0;i<40;i+=8)R(c,color,259,y-20+i,3,4);
   R(c,"#1c2831",265,y-22,31,23);R(c,color,266,y-22,29,2);
-  if(finished) {
-    poly(c,color,[[272,y-11],[280,y-18],[288,y-11]]);
-    R(c,color,274,y-11,12,8);R(c,"#243845",279,y-8,3,5);
-  } else { R(c,color,276,y-17,6,14);R(c,color,272,y-13,14,6); }
+  poly(c,color,[[272,y-11],[280,y-18],[288,y-11]]);
+  R(c,color,274,y-11,12,8);R(c,"#243845",279,y-8,3,5);
   cone(c,250,y-24);cone(c,250,y+23);
+}
+function pharmacyFront(c,y) {
+  // The curb bay and the door share the same world anchor as the end of the parking path.
+  R(c,"#303b42",PARK_X-12,y-28,25,55);
+  for(const dy of [-27,26]) {
+    R(c,"#e7d7a1",PARK_X-11,y+dy,23,2);
+    R(c,"#e7d7a1",PARK_X-12,y+(dy<0?-27:20),2,8);
+  }
+  R(c,"#e4cd88",261,y-28,3,57);
+  R(c,"#697778",264,y-46,12,92);
+  for(let row=-43;row<=43;row+=12) R(c,"#475b62",264,y+row,11,1);
+  R(c,"#1c2831",277,y-50,85,99); R(c,"#547575",278,y-50,81,94);
+  R(c,"#94a69a",279,y-49,78,3); R(c,"#364e58",283,y-43,70,77);
+  for (const ry of [-34,25]) R(c,"#425c63",297,y+ry,50,1);
+  for (const rx of [310,335]) {
+    R(c,"#263c48",rx+2,y+10,13,10); R(c,"#70858a",rx,y+8,13,10);
+    for(let vy=0;vy<6;vy+=2) R(c,"#3f5662",rx+2,y+10+vy,8,1);
+  }
+  for(const wy of [-36,17]) {
+    R(c,"#203744",278,y+wy,15,20); R(c,"#94c7bd",279,y+wy+1,12,16);
+    R(c,"#4e8f8e",282,y+wy+3,8,13); R(c,"#d5e9cf",279,y+wy+2,2,8);
+  }
+  R(c,"#20303b",272,y-12,21,22); R(c,"#f5d79e",274,y-10,15,18);
+  R(c,"#4f7d80",276,y-8,11,14); R(c,"#d1ebe0",280,y-8,1,14);
+  R(c,"#fce9c3",283,y-1,1,3);
+  for(let i=0;i<5;i++) R(c,i%2?"#c5daca":"#509d94",272+i*4,y-15,4,4);
+  R(c,"#d9ceaa",269,y+10,24,3);
+  neon(c,288,y-23,"PHARMACY","#99f3d8");
+  R(c,"#1d343a",268,y-31,15,15); R(c,"#96f5d7",274,y-29,3,11); R(c,"#96f5d7",270,y-25,11,3);
+  neon(c,266,y+22,"P","#ffe49f");
 }
 function crosswalk(c,y){
   for(let x=ROAD.left+5;x<ROAD.right-3;x+=12){R(c,"#b3b0a0",x,y-4,7,6);R(c,"#898e87",x,y+2,7,2);}
@@ -429,7 +472,8 @@ export function renderStreet(canvas,s,input,reducedMotion) {
   c.setTransform(1,0,0,1,0,0);R(c,"#202b36",0,0,w,h);
   c.save();
   const dx=!reducedMotion && s.shake>0 ? Math.round(Math.sin(s.time*91)*s.shake*9) : 0;
-  c.translate(Math.round(w/2-160+dx),-s.viewTop);
+  const curbPan=s.parking ? Math.max(0,Math.min(58,(426-w)*.40))*s.parking.progress : 0;
+  c.translate(Math.round(w/2-160+dx-curbPan),-s.viewTop);
   const offset=88+(s.leg ? s.length-s.dist : s.dist)*4;
   const base=Math.floor(offset/TILE_H), firstY=Math.floor(offset%TILE_H)-TILE_H;
   const top=s.leg ? PLAYER_Y*2-s.viewBottom : s.viewTop;
@@ -444,8 +488,14 @@ export function renderStreet(canvas,s,input,reducedMotion) {
   stop(c,s);
   for(const a of s.actors)drawActor(c,a,s);
   if(!(s.invul>0 && s.hull<s.maxHull && Math.floor(s.invul*8)%2===0)){
-    drawCar(c,playerSprite,s.x,PLAYER_Y,s.lean*.17,"player",s.time,0,input.brake);
-    roofGun(c,s);
+    const angle=s.parking ? s.parking.angle : s.lean*.17;
+    drawCar(c,playerSprite,s.x,PLAYER_Y,angle,"player",s.time,0,Boolean(s.parking) || input.brake);
+    if (s.parking) {
+      c.save();c.translate(s.x,PLAYER_Y);c.rotate(angle);
+      R(c,"#516875",-3,-3,6,6);R(c,"#ccd3c7",-1,-8,2,7);
+      if (s.parking.progress<1 && Math.floor(s.parking.elapsed*3.5)%2===0) R(c,"#ffcf74",5,-12,3,2);
+      c.restore();
+    } else roofGun(c,s);
   }
   for(const shot of s.shots) {
     c.strokeStyle="#ffa95c";c.lineWidth=2;c.beginPath();

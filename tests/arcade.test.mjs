@@ -8,6 +8,7 @@ const step = 1/120;
 function emptyRoad(parts = []) {
   const game = new Run(() => .5);
   game.start(0, parts);
+  game.answerLucy(); game.answerLucy();
   game.nextCrew = game.nextCar = game.nextEnemy = Infinity;
   game.crossIndex = 99;
   return game;
@@ -16,9 +17,12 @@ function emptyRoad(parts = []) {
 // is exercised with movement and combat inputs in pharmacy.test.mjs.
 function reachRegister(g) {
   g.reachStop();
+  assert.equal(g.mode,"parking");
+  g.tick(5);
   assert.equal(g.buy(),false);
   assert.ok(g.enterPharmacy());
-  g.shop.phase="register";
+  g.shop.phase="pack"; Object.assign(g.shop.player,g.shop.target); g.tick(step);
+  assert.ok(g.choosePack(g.route.order.id));
   Object.assign(g.shop.player,g.shop.target);
   g.tick(step);
   assert.equal(g.mode,"store");
@@ -175,6 +179,7 @@ test("garage purchases, reload, route selection and fresh errand money", () => {
   assert.equal(installPart(p,"armor"),false);assert.equal(installPart(p,"loader"),true);assert.equal(installPart(p,"loader"),false);
   saveProfile(storage,p);p=readProfile(storage);assert.deepEqual(p.parts,["loader"]);assert.equal(p.bank,201);assert.equal(p.cleared,1);
   const g=emptyRoad();g.start(p.selected,p.parts);assert.equal(g.rapid,true);assert.equal(g.length,ROUTES[1].meters);
+  g.answerLucy();g.answerLucy();
   reachRegister(g);assert.ok(g.buy());assert.ok(!g.buy());assert.equal(g.cash,1201);
   g.reachStop();assert.equal(g.mode,"won");
   const upgraded=emptyRoad(["armor","bumper","loader"]);assert.equal(upgraded.hull,5);

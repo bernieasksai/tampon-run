@@ -1,4 +1,5 @@
 import { clamp, hitTime } from "./geometry.js";
+import { ROUTES } from "./campaign.js";
 
 export const SHOP_WIDTH = 432, SHOP_HEIGHT = 288;
 export const CLOSING_TIME = 110, SHOP_HEARTS = 5, BASH_DELAY = 1.5;
@@ -70,6 +71,7 @@ export function pharmacyCamera(shop,width,height) {
 export class Pharmacy {
   constructor(random=Math.random, night=0, notice=()=>{}, bear) {
     this.random=random; this.night=night; this.notice=notice;
+    this.order=ROUTES[night].order; this.pickedFlow=null;
     this.hasBear=bear ?? (random()<.4);
     this.player={...ENTRY,r:6,hp:SHOP_HEARTS,aimX:1,aimY:0,invul:1.3,walk:0,moving:false};
     this.time=0; this.points=0; this.cleared=0; this.result=null;
@@ -88,6 +90,13 @@ export class Pharmacy {
   }
   get remaining() { return this.lineup.length-this.defeated; }
   get target() { return this.phase==="register" ? REGISTER : this.room.exit; }
+  choosePack(id) {
+    if (this.phase!=="choose" || this.result || this.pickedFlow || id!==this.order.id) return false;
+    this.pickedFlow=id;
+    this.phase="register";
+    this.notice(this.order.label+" flow · Head to checkout","buy");
+    return true;
+  }
   aim(x=0,y=0) {
     const d=Math.hypot(x,y);
     if (d>.07) { this.player.aimX=x/d; this.player.aimY=y/d; }
@@ -257,15 +266,15 @@ export class Pharmacy {
     if (this.phase==="fight" && !this.remaining) {
       this.cleared=this.roomIndex+1;
       this.phase=this.roomIndex===2?"pack":"exit";
-      this.notice(this.phase==="pack"?"Grab the pink box!":"Aisle clear · Follow the arrow","cash");
+      this.notice(this.phase==="pack"?"Find the tampon shelf!":"Aisle clear · Follow the arrow","cash");
     }
     if (this.phase==="fight" || distance(this.player,this.target)>17) return;
     if (this.phase==="exit") this.startRoom(this.roomIndex+1);
-    else if (this.phase==="pack") { this.phase="register"; this.notice("Got the box · Find checkout","buy"); }
-    else { this.result="checkout"; this.notice("","arrive"); }
+    else if (this.phase==="pack") { this.phase="choose"; this.notice("","ping"); }
+    else if (this.phase==="register" && this.pickedFlow===this.order.id) { this.result="checkout"; this.notice("","arrive"); }
   }
   tick(dt,input={}) {
-    if (this.result) return;
+    if (this.result || this.phase==="choose") return;
     this.time+=dt; this.roomTime+=dt;
     if (this.time>=CLOSING_TIME) { this.time=CLOSING_TIME; this.result="closed"; this.notice("","lose"); return; }
     const p=this.player;

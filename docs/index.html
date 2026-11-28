@@ -35,13 +35,16 @@
         </div>
         <div class="locality"><i data-i="pin"></i><span id="district-title">Night 1 · Harbor Row, ME</span></div>
       </div>
-      <div id="road-hud" hidden><div class="destination"><i id="dest-icon" data-i="cross"></i><span id="night-hud">N1</span><span id="destination-name">PHARMACY</span><strong id="remaining">700 m</strong></div><div class="speed"><b id="speed">0</b> <span id="speed-unit">km/h</span></div></div>
+      <div id="road-hud" hidden><div class="route-readout"><div class="destination"><i id="dest-icon" data-i="cross"></i><span id="night-hud">N1</span><span id="destination-name">PHARMACY</span><strong id="remaining"></strong></div><span class="order-slip" id="hud-order"></span></div><div class="speed"><b id="speed">0</b> <span id="speed-unit">km/h</span></div></div>
       <div id="toast" role="status"></div>
       <div class="screen-overlay" id="overlay" hidden>
         <div class="overlay-card">
           <div class="overlay-art" id="overlay-art" aria-hidden="true"></div>
           <div class="eyebrow" id="overlay-label"></div>
-          <h2 id="overlay-title"></h2><p id="overlay-body"></p>
+          <h2 id="overlay-title" tabindex="-1"></h2><p id="overlay-body" aria-live="polite"></p>
+          <span class="order-slip" id="call-order" hidden></span>
+          <div id="pack-options" role="group" aria-label="Choose a tampon pack" hidden></div>
+          <p id="pack-feedback" role="status" hidden></p>
           <div id="garage-options" hidden>
             <div class="night-picker" id="night-picker" aria-label="Select a route"></div>
             <p id="route-detail"></p>
@@ -72,7 +75,7 @@
   </div>
   <aside class="console">
     <section class="panel dispatch"><div class="panel-head"><h2><i data-i="radio"></i> Mission brief</h2><span class="signal" aria-hidden="true"><b></b><b></b><b></b><b></b></span></div>
-      <div class="transmission"><div class="portrait"><img src="assets/girlfriend.png" alt="" draggable="false"></div><div><div class="sender">Girlfriend <i data-i="heart"></i></div><p id="message">“Babe, can you grab me a pack of tampons?”</p></div></div>
+      <div class="transmission"><div class="portrait"><img src="assets/girlfriend.png" alt="" draggable="false"></div><div><div class="sender">Lucy <i data-i="heart"></i></div><p id="message">“Amor, can you go get me some tampons?”</p></div></div>
       <ol class="objectives" id="objectives"><li class="current"><span class="step">01</span><span>Reach the pharmacy</span></li><li><span class="step">02</span><span id="shop-objective">Find and buy a pack of tampons</span></li><li><span class="step">03</span><span>Make it home</span></li></ol>
       <div class="bounty-tip" id="road-tip"><span class="crew-dollar" aria-hidden="true">$</span><span>Ram a marked gangster for <b data-bounty="ram"></b> or shoot one for <b data-bounty="shot"></b>. Clean granny dodges earn <b>75–150 pts.</b></span></div>
       <div class="bounty-tip" id="shop-tip" hidden><i data-i="basket"></i><span>Tag blockers with the price gun. A <b>basket bash</b> clears space and swats incoming throws.</span></div>

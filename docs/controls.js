@@ -1,4 +1,4 @@
-import { clamp, playing, PLAYER_Y } from "./engine.js";
+import { clamp, controllable, PLAYER_Y } from "./engine.js";
 import { pharmacyCamera } from "./pharmacy.js";
 
 const keys = new Set([
@@ -67,7 +67,7 @@ export class Controls {
     this.held = new Set();
     this.mouseId = this.hornId = null;
     this.mousePoint = null;
-    const enabled = () => playing(game.mode);
+    const enabled = () => controllable(game.mode);
     this.drive = new Stick(elements.drive, enabled, first => { if (first) unlock(); });
     this.aim = new Stick(elements.aim, enabled, first => {
       game.aim(this.aim.x, this.aim.y);
@@ -119,7 +119,7 @@ export class Controls {
     return {x:x-surface.width/2+160-game.x,y:y+game.viewTop-PLAYER_Y};
   }
   keyDown(event) {
-    if (!playing(this.game.mode) || !keys.has(event.code)) return;
+    if (!controllable(this.game.mode) || !keys.has(event.code)) return;
     event.preventDefault();
     this.held.add(event.code);
     if (event.repeat) return;

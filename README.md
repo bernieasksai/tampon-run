@@ -5,7 +5,9 @@ Your girl's monthly "friend" is visiting, and it's not gonna be easy to get her 
 
 ## Inside the pharmacy
 
-Park the coupe and choose **Enter pharmacy**. Fight through Produce, Frozen Foods and Personal Care, grab the pink box, then take it to checkout. The closing bell rings after 1 minute and 50 seconds of play. Getting knocked out or missing the bell lets you retry from the sliding doors with your car and road cash intact.
+Each night starts with a call from Lucy, the driver’s Latina girlfriend. Ask which tampons she needs, then grab the keys. Her shopping list stays on the dashboard. On the final 36 meters of the outbound trip the coupe signals, pulls up to the pharmacy door and parks itself.
+
+Choose **Enter pharmacy** and fight through Produce, Frozen Foods and Personal Care. Walk to the tampon shelf, choose the light-, medium- or heavy-flow box Lucy asked for, and carry it to checkout. Picking the wrong box lets you choose again. The 1:50 closing clock pauses while you read the shelf. Getting knocked out or missing the bell lets you retry from the sliding doors with your car and road cash intact.
 
 On a phone, move with the left stick, aim and fire the price gun with the right, and tap **Bash** to swing your shopping basket. On a keyboard, move with WASD or the arrow keys, hold the mouse button or IJKL to fire, and press Space to bash. A well-timed swing can swat a flying pill bottle or tomato.
 

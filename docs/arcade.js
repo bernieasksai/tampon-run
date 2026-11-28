@@ -1,5 +1,5 @@
 import { Run, GANGSTER_BOUNTIES, PACK_COST, playing, viewport } from "./engine.js";
-import { ROUTES, PARTS, readProfile, updateProfile, installPart, completeRoute } from "./campaign.js";
+import { ROUTES, PARTS, FLOW_PACKS, readProfile, updateProfile, installPart, completeRoute } from "./campaign.js";
 import { Controls } from "./controls.js";
 import { renderStreet, paintPack } from "./street.js";
 import { drawMap, icon, setIcon } from "./interface-art.js";
@@ -32,6 +32,7 @@ let previousFrame = 0, accumulator = 0;
 const STEP = 1 / 120;
 const money = cents => "$" + (cents / 100).toFixed(2);
 const padded = n => String(n).padStart(6,"0");
+const wantedPackText = pack => pack.id+"-flow tampons";
 const duration = t => Math.floor(t/60) + ":" + String(Math.floor(t%60)).padStart(2,"0");
 const setText = (node, value) => { const text = String(value); if (node.textContent !== text) node.textContent = text; };
 
@@ -50,6 +51,28 @@ for (let i = 0; i < 4; i++) meter.append(document.createElement("b"));
 hornMeter.append(meter); hud.append(hornMeter);
 const bestTag = document.createElement("div");
 bestTag.className = "best-tag"; cover.append(bestTag);
+
+function selectPack(pack) {
+  if (game.mode !== "shelf") return;
+  audio.unlock();
+  if (game.choosePack(pack.id)) {
+    refresh(true);
+  } else {
+    setText($("pack-feedback"),"That’s "+pack.id+" flow. Lucy asked for "+game.route.order.id+" flow. Try another box.");
+    audio.play("oops");
+  }
+}
+for (const pack of FLOW_PACKS) {
+  const button=document.createElement("button"), art=document.createElement("canvas");
+  const label=document.createElement("strong"), flow=document.createElement("span");
+  button.type="button"; button.style.setProperty("--pack-color",pack.color);
+  button.setAttribute("aria-label",pack.label+" flow tampons");
+  art.setAttribute("aria-hidden","true"); paintPack(art,pack);
+  label.textContent=pack.label; flow.textContent="Flow";
+  button.append(art,label,flow);
+  button.addEventListener("click",()=>selectPack(pack));
+  $("pack-options").append(button);
+}
 
 let pendingProfile = Promise.resolve();
 function mutateProfile(change) {
@@ -110,6 +133,7 @@ async function mainAction() {
       game.start(profile.selected,profile.parts); break;
     case "lost":
       game.start(game.night,profile.parts); break;
+    case "call": case "request": game.answerLucy(); break;
     case "won": openGarage(); return;
     case "paused": game.resume(); break;
     case "entrance": case "shopRetry": game.enterPharmacy(); break;
@@ -135,6 +159,12 @@ primary.addEventListener("click",mainAction); secondary.addEventListener("click"
 pauseButton.addEventListener("click",togglePause);
 window.addEventListener("keydown", event => {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (game.mode==="shelf") {
+    const digit=/^(?:Digit|Numpad)([123])$/.exec(event.code);
+    if (digit) { event.preventDefault(); if (!event.repeat) selectPack(FLOW_PACKS[Number(digit[1])-1]); }
+    if (event.repeat && (event.key==="Enter" || event.code==="Space")) event.preventDefault();
+    return;
+  }
   if (event.code === "Enter" || event.code === "NumpadEnter") {
     if (event.target instanceof HTMLButtonElement && event.target.getClientRects().length &&
         ![primary,$("start")].includes(event.target)) return;
@@ -178,8 +208,8 @@ function updateScore() {
   setText($("speed"),shop ? duration(Math.ceil(CLOSING_TIME-shop.time)) : Math.round(game.speed*3.6));
   setText($("speed-unit"),shop ? "LEFT" : "km/h");
   $("speed").parentElement.classList.toggle("time-low",!!shop && CLOSING_TIME-shop.time<=20);
-  const goal=shop && ({exit:"Next aisle",pack:"Grab box",register:"Checkout"})[shop.phase];
-  setText($("remaining"),shop ? goal || shop.remaining+" left" : Math.max(0,Math.ceil((game.length-game.dist)/5)*5)+" m");
+  const goal=shop && ({exit:"Next aisle",pack:"Tampon shelf",choose:"Choose pack",register:"Checkout"})[shop.phase];
+  setText($("remaining"),shop ? goal || shop.remaining+" left" : game.mode==="parking" ? "Curbside" : Math.max(0,Math.ceil((game.finishDistance-game.dist)/5)*5)+" m");
   const charge = shop ? Math.max(0,1-shop.cooldown/BASH_DELAY) : Math.max(0,1-game.cooldown/1.35);
   Array.from(meter.children).forEach((chunk,i) => chunk.classList.toggle("charged",i < Math.floor(charge*4)));
   $("pad-charge").style.transform = "scaleX(" + charge.toFixed(2) + ")";
@@ -202,23 +232,22 @@ function setObjectives() {
     setText(li.firstElementChild,i < stage ? "✓" : "0"+(i+1));
     if (i === stage) li.setAttribute("aria-current","step"); else li.removeAttribute("aria-current");
   });
-  const request = [
-    "“Babe, can you grab me a pack of tampons?”",
-    "“The market pharmacy has my brand. Pink box, remember?”",
-    "“Only the dockside pharmacy is open. I owe you one.”"
-  ];
+  const order=game.route.order, wanted=wantedPackText(order);
   setText($("message"), game.mode === "won" ? "“You got the right ones! Love you. Where’s the hubcap?”"
     : game.mode === "lost" ? "“You’re okay, right? I can come get you.”"
-    : game.mode === "store" ? "“Yep, those are the ones. Pink box. Thank you!”"
-    : game.shop ? "“Pink box in personal care. And please tell me that was a freezer making that noise.”"
-    : game.pack ? "“I left the porch light on. See you in a minute.”" : request[game.night]);
+    : game.mode === "store" ? "“Yep, "+order.id+" flow. Those are the ones. Gracias, amor!”"
+    : game.pack ? "“I left the porch light on. See you in a minute.”"
+    : game.mode==="title" || game.mode==="call" || game.mode==="garage" ? "“"+game.route.hello+"”" : "“"+game.route.request+"”");
   setText($("district-title"),"Night "+(game.night+1)+" · "+game.route.name+", ME");
   const shop=game.shop;
-  const shopGoal = shop && ({exit:"Head to the next aisle",pack:"Pick up the pink box",register:"Take the pink box to checkout"})[shop.phase];
-  setText($("shop-objective"),shop ? shopGoal || "Clear the "+shop.room.name.toLowerCase()+" aisle" : "Find and buy a pack of tampons");
+  const shopGoal = shop && ({exit:"Head to the next aisle",pack:"Find the tampon shelf",choose:"Choose "+wanted,register:"Take the "+order.id+"-flow pack to checkout"})[shop.phase];
+  const beforeOrder=["title","garage","call"].includes(game.mode);
+  setText($("shop-objective"),shop ? shopGoal || "Clear the "+shop.room.name.toLowerCase()+" aisle" : beforeOrder ? "Get Lucy’s tampons" : "Buy "+wanted);
+  setText($("hud-order"),(game.pack ? "In the bag · " : shop?.pickedFlow ? "In the basket · " : "Lucy’s list · ")+order.label+" flow");
+  $("hud-order").style.setProperty("--pack-color",order.color);
   musicButton.title = "Toggle music · " + (shop ? PHARMACY_TRACK : TRACKS[game.night]).name;
   setText($("night-hud"),shop ? (shop.roomIndex+1)+"/3" : "N"+(game.night+1));
-  setText($("destination-name"),shop ? shop.room.name.toUpperCase() : game.pack ? "HOME" : "PHARMACY");
+  setText($("destination-name"),shop ? shop.room.name.toUpperCase() : game.mode==="parking" ? "AUTO-PARK" : game.pack ? "HOME" : "PHARMACY");
   setIcon($("dest-icon"),game.pack ? "home" : "cross");
   setText($("start-label"),profile.cleared ? "Start night "+(profile.selected+1) : "Start run");
 }
@@ -279,17 +308,35 @@ function settle() {
 function showCard() {
   const art = $("overlay-art"); art.replaceChildren();
   let label="", heading="", body="", act="", symbol="play";
-  const garage = game.mode === "garage";
+  const garage = game.mode === "garage", calling = game.mode==="call" || game.mode==="request";
+  const shelf=game.mode==="shelf", order=game.route.order;
+  overlay.classList.toggle("calling",calling); overlay.classList.toggle("shopping",shelf);
+  overlay.classList.toggle("at-curb",game.mode==="entrance");
+  $("pack-options").hidden=!shelf; $("pack-feedback").hidden=!shelf; setText($("pack-feedback"),"");
+  $("call-order").hidden=game.mode!=="request";
+  if (game.mode==="request") {
+    setText($("call-order"),"Lucy’s list · "+order.label+" flow");
+    $("call-order").style.setProperty("--pack-color",order.color);
+  }
   overlay.classList.toggle("garage",garage); $("garage-options").hidden = !garage;
-  if (garage) {
+  if (calling) {
+    label="Call from home · Night "+(game.night+1)+" · "+game.route.name; heading="Lucy";
+    const portrait=document.createElement("img"); portrait.src="assets/girlfriend.png"; portrait.alt=""; art.append(portrait);
+    const first=game.mode==="call";
+    body="“"+(first?game.route.hello:game.route.request)+"”";
+    act=first?"Which ones?":"Grab the keys"; symbol=first?"radio":"play";
+  } else if (shelf) {
+    label="Personal care"; heading="Choose a pack";
+    body="Lucy asked for "+wantedPackText(order)+".";
+  } else if (garage) {
     heading = "The garage";
   } else if (game.mode === "paused") {
     label = "Night "+(game.night+1)+" · "+game.route.name; heading="Paused"; act="Resume run";
-    body = game.shop ? "The closing clock is paused." : game.pack ? "Your girlfriend is waiting at home." : "The pharmacy is still open.";
+    body = game.shop ? "The closing clock is paused." : game.previous==="parking" ? "Pulling in at the pharmacy." : game.pack ? "Lucy is waiting at home." : "Lucy asked for "+wantedPackText(order)+".";
     art.append(icon("pause","large-icon"));
   } else if (game.mode === "entrance") {
     label=game.route.name+" Pharmacy"; heading="Cleanup on aisle three"; act="Enter pharmacy"; symbol="basket";
-    body="Clear three aisles, grab the pink box, then reach checkout before the 1:50 closing bell. Move and aim with the twin sticks or WASD and mouse. Bash with the basket button or Space.";
+    body="Clear three aisles, pick Lucy’s "+order.id+"-flow pack and reach checkout before the 1:50 bell. Move and aim with twin sticks or WASD and mouse. Bash with the basket or Space.";
     art.append(icon("basket","large-icon"));
   } else if (game.mode === "shopRetry") {
     label=game.shop.room.name+" · Aisle "+(game.shop.roomIndex+1);
@@ -298,8 +345,8 @@ function showCard() {
     act="Retry pharmacy";symbol="retry";art.append(icon("basket","large-icon"));
   } else if (game.mode === "store") {
     label=game.route.name+" Pharmacy"; heading="The usual, please."; act="Buy pack · "+money(PACK_COST); symbol="check";
-    body="One pink box. Three aisles in "+duration(game.shop.time)+". Your total is "+money(PACK_COST)+".";
-    const pack=document.createElement("canvas"); paintPack(pack); art.append(pack);
+    body="One "+order.id+"-flow pack for Lucy. Three aisles in "+duration(game.shop.time)+". Your total is "+money(PACK_COST)+".";
+    const pack=document.createElement("canvas"); paintPack(pack,order); art.append(pack);
   } else if (game.mode === "won" || game.mode === "lost") {
     const freshUnlock=game.night>=profile.cleared;
     settle();
@@ -328,9 +375,9 @@ function showCard() {
     record.textContent="Score "+padded(game.score())+" / Best "+padded(best);
     $("overlay-body").append(stats,bank,record);
   }
-  if (garage) garageOptions(); else primary.replaceChildren(icon(symbol),document.createTextNode(act));
-  secondary.hidden=game.mode==="store";
-  primary.focus({preventScroll:true});
+  if (garage) garageOptions(); else if (!shelf) primary.replaceChildren(icon(symbol),document.createTextNode(act));
+  primary.hidden=shelf; secondary.hidden=game.mode==="store" || shelf || calling;
+  (shelf ? $("overlay-title") : primary).focus({preventScroll:true});
 }
 function modeUI() {
   controls.clear(); accumulator=0;
@@ -338,6 +385,7 @@ function modeUI() {
   const title=game.mode==="title", go=playing(game.mode), card=!title&&!go;
   const shop=!!game.shop;
   screen.dataset.scene=shop?"pharmacy":"road";
+  screen.dataset.parking=String(game.mode==="parking");
   setText($("health-label"),shop?"Shopper HP":"Car health"); setText($("heat-label"),shop?"Aisles":"Heat level");
   setText(meterLabel,shop?"Bash":"Horn"); setText($("drive-label"),shop?"Move":"Drive");
   setText($("aim-label"),shop?"Aim / Tag":"Aim / Fire"); setText($("pad-action"),shop?"Bash":"Horn");
@@ -354,6 +402,7 @@ function modeUI() {
   document.body.classList.toggle("in-game",!title);
   screen.dataset.mode=title?"title":"road"; cover.hidden=!title; street.hidden=title;
   hud.hidden=!go; overlay.hidden=!card; $("touch-controls").hidden=!go;
+  $("touch-controls").inert=game.mode==="parking";
   pauseButton.hidden=!(go||game.mode==="paused");
   bestTag.hidden=!best; setText(bestTag,"Best "+padded(best));
   setText(pauseButton.querySelector("span"),game.mode==="paused"?"Resume":"Pause");

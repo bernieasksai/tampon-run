@@ -1,7 +1,19 @@
+export const FLOW_PACKS = [
+  { id:"light", label:"Light", color:"#8be6cb", base:"#42a592", shade:"#2b6768", drops:1 },
+  { id:"medium", label:"Medium", color:"#ffa4bb", base:"#df698c", shade:"#9a486e", drops:2 },
+  { id:"heavy", label:"Heavy", color:"#bdaff8", base:"#9383d4", shade:"#604f91", drops:3 }
+];
+
 export const ROUTES = [
-  { name: "Harbor Row", meters: 700, traffic: 92, pursuit: 109, crew: 102, accent: "#78d9d2", description: "Waterfront cruisers and the first road crew." },
-  { name: "Neon Market", meters: 760, traffic: 68, pursuit: 95, crew: 85, accent: "#ee9fca", description: "Market traffic and pairs of gang lookouts." },
-  { name: "Dry Docks", meters: 820, traffic: 77, pursuit: 81, crew: 81, accent: "#ffc376", description: "Shipyard convoys with police escorts." }
+  { name: "Harbor Row", meters: 700, traffic: 92, pursuit: 109, crew: 102, accent: "#78d9d2", description: "Waterfront cruisers and the first road crew.",
+    order:FLOW_PACKS[0], hello:"Amor, can you go get me some tampons? I finally got comfortable and the cat’s asleep on my feet.",
+    request:"Light flow tonight, please. I’ll save your spot on the couch. The cat makes no promises." },
+  { name: "Neon Market", meters: 760, traffic: 68, pursuit: 95, crew: 85, accent: "#ee9fca", description: "Market traffic and pairs of gang lookouts.",
+    order:FLOW_PACKS[1], hello:"Hey, babe. I’ve got the movie queued up, but I’m out of tampons. Can you make a run to the market?",
+    request:"Medium flow this time. You get the tampons, I’ll make the popcorn. Deal?" },
+  { name: "Dry Docks", meters: 820, traffic: 77, pursuit: 81, crew: 81, accent: "#ffc376", description: "Shipyard convoys with police escorts.",
+    order:FLOW_PACKS[2], hello:"Babe, I’m staying right here with my heating pad. Can you pick up some tampons? The dockside pharmacy’s still open.",
+    request:"Heavy flow tonight, amor. And if that bear’s back, let it have the right of way." }
 ];
 
 export const PARTS = [

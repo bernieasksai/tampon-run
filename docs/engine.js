@@ -8,6 +8,7 @@ export const MAX_HULL = 4;
 export const PACK_COST = 799;
 export const PLAYER_Y = 186;
 export const ROAD = { left: 58, right: 262, lanes: [83, 133, 187, 237] };
+export const PARK_LEAD = 36, PARK_X = ROAD.right - 13;
 export const GANGSTER_BOUNTIES = {
   ram: { label: "Ram bounty", cents: 1000, points: 250 },
   shot: { label: "Shot bounty", cents: 500, points: 125 }
@@ -20,7 +21,8 @@ const HAZARDS = [
 ];
 const HORN_RANGE = 77;
 export const driving = mode => mode === "outbound" || mode === "return";
-export const playing = mode => driving(mode) || mode === "pharmacy";
+export const controllable = mode => driving(mode) || mode === "pharmacy";
+export const playing = mode => controllable(mode) || mode === "parking";
 export const hostile = a => a.kind === "cop" || a.kind === "gang";
 export const civilian = a => a.kind === "grandma" || a.kind === "cat" || a.kind === "dog";
 
@@ -48,9 +50,9 @@ export class Run {
     this.rapid = parts.includes("loader");
     this.maxHull = MAX_HULL + Number(parts.includes("armor"));
     Object.assign(this, {
-      mode: "outbound", previous: null, shop: null, leg: 0, dist: 0, speed: 15,
+      mode: "outbound", previous: null, shop: null, parking: null, leg: 0, dist: 0, speed: 15,
       x: 180, vx: 0, lean: 0, time: 0, points: 0, hull: this.maxHull, cash: 2000,
-      pack: false, heat: 0, blasted: 0, dodged: 0, bumps: 0,
+      pack: false, boughtFlow: null, heat: 0, blasted: 0, dodged: 0, bumps: 0,
       bounties: 0, bountyCash: 0, grannies: 0, wrecks: 0, offRoad: 0, settled: false,
       aimX: 0, aimY: -1, shotTimer: 0, muzzle: 0, barrel: 1,
       invul: 1.2, drag: 0, cooldown: 0, ring: 0, shake: 0,
@@ -60,7 +62,18 @@ export class Run {
   }
   start(night = 0, parts = []) {
     this.reset(night, parts);
-    this.notice("Night " + (this.night + 1) + " · " + this.route.name, "start");
+    this.mode = "call";
+    this.speed = 0;
+    this.notice("", "call");
+  }
+  answerLucy() {
+    if (this.mode === "call") {
+      this.mode = "request";
+    } else if (this.mode === "request") {
+      this.mode = "outbound";
+      this.speed = 15;
+      this.notice("Lucy’s list · " + this.route.order.label + " flow", "start");
+    }
   }
   title(night = 0, parts = []) {
     this.reset(night, parts);
@@ -79,13 +92,20 @@ export class Run {
     this.mode = "pharmacy";
     return true;
   }
+  choosePack(id) {
+    if (this.mode !== "shelf" || !this.shop.choosePack(id)) return false;
+    this.mode = "pharmacy";
+    return true;
+  }
   buy() {
-    if (this.mode !== "store" || this.shop?.result !== "checkout" || this.pack || this.cash < PACK_COST) return false;
+    if (this.mode !== "store" || this.shop?.result !== "checkout" ||
+        this.shop.pickedFlow !== this.route.order.id || this.pack || this.cash < PACK_COST) return false;
     this.cash -= PACK_COST;
+    this.boughtFlow = this.shop.pickedFlow;
     this.points += this.shop.points;
     this.shop = null;
     Object.assign(this, {
-      mode: "return", leg: 1, dist: 0, pack: true, speed: 15, vx: 0, lean: 0, x: 211,
+      mode: "return", leg: 1, dist: 0, parking: null, pack: true, speed: 15, vx: 0, lean: 0, x: 211,
       nextEnemy: 32, nextCar: 12, nextCrew: 27, crossIndex: 0, enemyIndex: 0, crewIndex: 0, invul: 1.5,
       heat: 2, actors: [], stripes: [], sparks: [], shots: [], explosions: [], popups: [],
       aimX: 0, aimY: -1, shotTimer: 0, muzzle: 0, ring: 0, cooldown: 0, drag: 0
@@ -100,13 +120,51 @@ export class Run {
   score() {
     return Math.max(0, Math.floor(this.points + (this.shop?.points || 0) + this.dist + this.leg * this.length));
   }
+  get finishDistance() {
+    return this.leg === 0 ? this.length - PARK_LEAD : this.length;
+  }
   reachStop() {
-    if (!driving(this.mode)) return;
+    if (this.mode === "outbound") {
+      this.dist = this.finishDistance;
+      this.parking = { fromX:this.x, arrivalSpeed:this.speed, arrivalAngle:this.lean*.17,
+        elapsed:0, progress:0, angle:this.lean*.17,
+        duration:clamp(2*PARK_LEAD / Math.max(this.speed, 1), 2.3, 3.8) };
+      this.mode = "parking";
+      this.vx = this.lean = this.ring = this.muzzle = this.shake = this.invul = 0;
+      this.shots = []; this.popups = []; this.sparks = []; this.explosions = [];
+      return;
+    }
+    if (this.mode !== "return") return;
     this.dist = this.length;
     this.speed = this.vx = this.ring = this.muzzle = 0;
     this.actors = []; this.shots = []; this.popups = [];
-    if (!this.pack) { this.mode = "entrance"; this.notice("", "arrive"); }
-    else { this.mode = "won"; this.points += this.hull * 75; this.notice("", "win"); }
+    this.mode = "won"; this.points += this.hull * 75; this.notice("", "win");
+  }
+  park(dt) {
+    const p = this.parking, previous = this.dist;
+    p.elapsed += dt;
+    const t = Math.min(1, p.elapsed / p.duration);
+    // Match the incoming speed, then finish the approach with zero forward and lateral speed.
+    const slope = p.arrivalSpeed*p.duration/PARK_LEAD;
+    const progress = t*t*(3-2*t) + slope*t*(1-t)**2;
+    p.progress = progress;
+    this.dist = this.length - PARK_LEAD * (1-progress);
+    this.speed = PARK_LEAD/p.duration * (1-t) * (6*t+slope*(1-3*t));
+    const across = PARK_X - p.fromX;
+    this.x = p.fromX + across * progress*progress*(3-2*progress);
+    p.angle = Math.atan2(across * 6*progress*(1-progress), 4*PARK_LEAD) +
+      p.arrivalAngle * Math.max(0,1-progress/.18);
+    const scroll = (this.dist-previous)*4;
+    for (const stripe of this.stripes) stripe.y += scroll;
+    for (const a of this.actors) {
+      a.age += dt;
+      a.y += scroll + (a.kind === "cop" ? -42 : a.oncoming ? a.pace : 8)*dt;
+      if (a.spin || civilian(a)) a.x += (a.dx || 0)*dt;
+    }
+    if (p.elapsed >= p.duration + .55) {
+      this.mode = "entrance";
+      this.notice("", "arrive");
+    }
   }
   spawnCivilian(hazard) {
     const dir = this.leg ? -hazard.side : hazard.side;
@@ -348,10 +406,12 @@ export class Run {
     }
   }
   tick(dt, input = {}) {
+    if (this.mode === "parking") { this.time += dt; this.park(dt); return; }
     if (this.mode === "pharmacy") {
       this.time += dt;
       this.shop.tick(dt, input);
       if (this.shop.result) this.mode = this.shop.result === "checkout" ? "store" : "shopRetry";
+      else if (this.shop.phase === "choose") this.mode = "shelf";
       return;
     }
     if (!driving(this.mode)) return;
@@ -376,12 +436,12 @@ export class Run {
     if (input.aimX || input.aimY) this.aim(input.aimX || 0, input.aimY || 0);
     if (input.fire) this.fire();
     if (input.horn) this.blast();
-    if (this.dist >= this.length) { this.reachStop(); return; }
-    if (this.dist >= this.nextCar && this.dist < this.length - 40) this.spawnCar();
-    if (this.dist >= this.nextEnemy && this.dist < this.length - 55) this.spawnEnemy();
-    if (this.dist >= this.nextCrew && this.dist < this.length - 49) this.spawnCrew();
+    if (this.dist >= this.finishDistance) { this.reachStop(); return; }
+    if (this.dist >= this.nextCar && this.dist < this.finishDistance - 40) this.spawnCar();
+    if (this.dist >= this.nextEnemy && this.dist < this.finishDistance - 55) this.spawnEnemy();
+    if (this.dist >= this.nextCrew && this.dist < this.finishDistance - 49) this.spawnCrew();
     const cross = HAZARDS[this.crossIndex];
-    if (cross && this.dist >= cross.at && this.dist < this.length - 35) {
+    if (cross && this.dist >= cross.at && this.dist < this.finishDistance - 35) {
       this.spawnCivilian(cross); this.crossIndex++;
     }
     this.updateShots(dt);

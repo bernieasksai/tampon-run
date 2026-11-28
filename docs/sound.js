@@ -38,6 +38,8 @@ export class Sound {
     else this.score?.pause();
   }
   setScene(mode, night) {
+    if (mode === "parking") mode = "outbound";
+    if (mode === "shelf") mode = "pharmacy";
     if (mode === this.mode && night === this.night) return;
     if (!hasScore(mode)) this.score?.pause();
     else if (this.mode !== "paused") {
@@ -70,6 +72,11 @@ export class Sound {
     if(id==="start"||id==="buy"||id==="win"||id==="arrive"){
       const line=id==="win"?[392,494,587,784,988]:id==="buy"?[523,659,784]:id==="arrive"?[262,392,523]:[165,220,330];
       line.forEach((f,i)=>this.tone(f,f,.18,"square",.13,i*.075));
+    }else if(id==="call"){
+      for (const at of [0,.27]) {
+        this.tone(660,660,.065,"triangle",.22,at);
+        this.tone(880,880,.10,"square",.09,at+.07);
+      }
     }else if(id==="horn"||id==="spin"){
       this.tone(242,174,.30,"sawtooth",.20);this.tone(310,228,.27,"square",.105);
       if(id==="spin")this.tone(640,82,.38,"triangle",.23,.09);
