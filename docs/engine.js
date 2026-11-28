@@ -1,4 +1,7 @@
 import { ROUTES } from "./campaign.js";
+import { clamp, hitTime } from "./geometry.js";
+import { Pharmacy } from "./pharmacy.js";
+export { clamp } from "./geometry.js";
 
 export const LEG = ROUTES[0].meters;
 export const MAX_HULL = 4;
@@ -16,22 +19,10 @@ const HAZARDS = [
   { at: 694, kind: "grandma", side: 1 }, { at: 760, kind: "dog", side: -1 }
 ];
 const HORN_RANGE = 77;
-export const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
 export const driving = mode => mode === "outbound" || mode === "return";
+export const playing = mode => driving(mode) || mode === "pharmacy";
 export const hostile = a => a.kind === "cop" || a.kind === "gang";
 export const civilian = a => a.kind === "grandma" || a.kind === "cat" || a.kind === "dog";
-
-// First intersection of a tracer's swept segment with a target's hit box.
-function hitTime(x, y, dx, dy, target, hw, hh) {
-  const left = target.x - hw, right = target.x + hw;
-  const top = target.y - hh, bottom = target.y + hh;
-  if ((!dx && (x < left || x > right)) || (!dy && (y < top || y > bottom))) return Infinity;
-  const tx1 = dx ? (left - x) / dx : -Infinity, tx2 = dx ? (right - x) / dx : Infinity;
-  const ty1 = dy ? (top - y) / dy : -Infinity, ty2 = dy ? (bottom - y) / dy : Infinity;
-  const near = Math.max(0, Math.min(tx1, tx2), Math.min(ty1, ty2));
-  const far = Math.min(1, Math.max(tx1, tx2), Math.max(ty1, ty2));
-  return near <= far ? near : Infinity;
-}
 
 export function viewport(width, height) {
   const scale = Math.min(height / 256, width / 250);
@@ -57,7 +48,7 @@ export class Run {
     this.rapid = parts.includes("loader");
     this.maxHull = MAX_HULL + Number(parts.includes("armor"));
     Object.assign(this, {
-      mode: "outbound", previous: null, leg: 0, dist: 0, speed: 15,
+      mode: "outbound", previous: null, shop: null, leg: 0, dist: 0, speed: 15,
       x: 180, vx: 0, lean: 0, time: 0, points: 0, hull: this.maxHull, cash: 2000,
       pack: false, heat: 0, blasted: 0, dodged: 0, bumps: 0,
       bounties: 0, bountyCash: 0, grannies: 0, wrecks: 0, offRoad: 0, settled: false,
@@ -76,14 +67,23 @@ export class Run {
     this.mode = "title";
   }
   pause() {
-    if (driving(this.mode)) { this.previous = this.mode; this.mode = "paused"; }
+    if (playing(this.mode)) { this.previous = this.mode; this.mode = "paused"; }
   }
   resume() {
     if (this.mode === "paused") this.mode = this.previous;
   }
+  enterPharmacy() {
+    if (this.mode !== "entrance" && this.mode !== "shopRetry") return false;
+    const bear = this.shop?.hasBear;
+    this.shop = new Pharmacy(this.random, this.night, (text, sound) => this.notice(text, sound), bear);
+    this.mode = "pharmacy";
+    return true;
+  }
   buy() {
-    if (this.mode !== "store" || this.pack || this.cash < PACK_COST) return false;
+    if (this.mode !== "store" || this.shop?.result !== "checkout" || this.pack || this.cash < PACK_COST) return false;
     this.cash -= PACK_COST;
+    this.points += this.shop.points;
+    this.shop = null;
     Object.assign(this, {
       mode: "return", leg: 1, dist: 0, pack: true, speed: 15, vx: 0, lean: 0, x: 211,
       nextEnemy: 32, nextCar: 12, nextCrew: 27, crossIndex: 0, enemyIndex: 0, crewIndex: 0, invul: 1.5,
@@ -98,13 +98,14 @@ export class Run {
     this.events.push({ text, sound, credit });
   }
   score() {
-    return Math.max(0, Math.floor(this.points + this.dist + this.leg * this.length));
+    return Math.max(0, Math.floor(this.points + (this.shop?.points || 0) + this.dist + this.leg * this.length));
   }
   reachStop() {
+    if (!driving(this.mode)) return;
     this.dist = this.length;
     this.speed = this.vx = this.ring = this.muzzle = 0;
     this.actors = []; this.shots = []; this.popups = [];
-    if (!this.pack) { this.mode = "store"; this.notice("", "arrive"); }
+    if (!this.pack) { this.mode = "entrance"; this.notice("", "arrive"); }
     else { this.mode = "won"; this.points += this.hull * 75; this.notice("", "win"); }
   }
   spawnCivilian(hazard) {
@@ -165,10 +166,12 @@ export class Run {
     this.popups.push({ x, y, text, color, age: 0 });
   }
   aim(x, y) {
+    if (this.mode === "pharmacy") { this.shop.aim(x, y); return; }
     const length = Math.hypot(x, y);
     if (length > .06) { this.aimX = x / length; this.aimY = y / length; }
   }
   fire() {
+    if (this.mode === "pharmacy") { this.shop.fire(); return; }
     if (!driving(this.mode) || this.shotTimer > .00001) return;
     this.shotTimer = this.rapid ? .125 : .20;
     this.muzzle = .065;
@@ -204,6 +207,7 @@ export class Run {
     this.burst(a.x, a.y, "#ffd481", 7);
   }
   blast() {
+    if (this.mode === "pharmacy") { this.shop.bash(); return; }
     if (!driving(this.mode) || this.cooldown > .00001) return;
     this.cooldown = 1.35;
     this.ring = .46;
@@ -344,6 +348,12 @@ export class Run {
     }
   }
   tick(dt, input = {}) {
+    if (this.mode === "pharmacy") {
+      this.time += dt;
+      this.shop.tick(dt, input);
+      if (this.shop.result) this.mode = this.shop.result === "checkout" ? "store" : "shopRetry";
+      return;
+    }
     if (!driving(this.mode)) return;
     this.time += dt;
     for (const key of ["invul", "drag", "cooldown", "ring", "shake", "shotTimer", "muzzle"]) {

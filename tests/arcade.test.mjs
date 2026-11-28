@@ -12,6 +12,17 @@ function emptyRoad(parts = []) {
   game.crossIndex = 99;
   return game;
 }
+// Road-specific tests resume at a checked-out register. The full three-aisle trip
+// is exercised with movement and combat inputs in pharmacy.test.mjs.
+function reachRegister(g) {
+  g.reachStop();
+  assert.equal(g.buy(),false);
+  assert.ok(g.enterPharmacy());
+  g.shop.phase="register";
+  Object.assign(g.shop.player,g.shop.target);
+  g.tick(step);
+  assert.equal(g.mode,"store");
+}
 function vehicle(kind,x,y) {
   return { kind,x,y,hp:kind==="gang"?3:2,age:0,pace:36 };
 }
@@ -95,7 +106,7 @@ test("ram and shot bounties pay their own amounts once across both legs", () => 
   g.hitTarget(rammed, { dx: 12 });
   assert.equal(g.cash, 3000);
   assert.equal(g.points, 250);
-  g.reachStop();
+  reachRegister(g);
   g.buy();
   const beforeShot = g.points;
   const shot = { kind: "gangster", x: 203, y: 100, dir: 1 };
@@ -117,7 +128,7 @@ test("both sidewalks have visible lookouts outside bumper reach that can be shot
   for (const leg of [0, 1]) {
     for (const side of [-1, 1]) {
       const g = emptyRoad();
-      if (leg) { g.reachStop(); g.buy(); }
+      if (leg) { reachRegister(g); g.buy(); }
       for (let i = 0; i < 5; i++) g.spawnCrew();
       const target = g.actors.find(a => a.sidewalk && Math.sign(a.homeX - 160) === side);
       assert.ok(target);
@@ -164,7 +175,7 @@ test("garage purchases, reload, route selection and fresh errand money", () => {
   assert.equal(installPart(p,"armor"),false);assert.equal(installPart(p,"loader"),true);assert.equal(installPart(p,"loader"),false);
   saveProfile(storage,p);p=readProfile(storage);assert.deepEqual(p.parts,["loader"]);assert.equal(p.bank,201);assert.equal(p.cleared,1);
   const g=emptyRoad();g.start(p.selected,p.parts);assert.equal(g.rapid,true);assert.equal(g.length,ROUTES[1].meters);
-  g.reachStop();assert.ok(g.buy());assert.ok(!g.buy());assert.equal(g.cash,1201);
+  reachRegister(g);assert.ok(g.buy());assert.ok(!g.buy());assert.equal(g.cash,1201);
   g.reachStop();assert.equal(g.mode,"won");
   const upgraded=emptyRoad(["armor","bumper","loader"]);assert.equal(upgraded.hull,5);
   upgraded.fire();assert.equal(upgraded.shotTimer,.125);

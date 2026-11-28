@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0c1016">
-<meta name="description" content="A late-night pharmacy run, a red coupe, and the entire town in your way. Play this short top-down arcade chase.">
+<meta name="description" content="A late-night pharmacy run, a red coupe, and the entire town in your way. Drive, fight through the pharmacy aisles, and make it home.">
 <title>Tampon Run · Midnight Arcade</title>
 <link rel="icon" href="assets/coupe.png">
 <link rel="preload" href="assets/title-screen.webp" as="image">
@@ -35,7 +35,7 @@
         </div>
         <div class="locality"><i data-i="pin"></i><span id="district-title">Night 1 · Harbor Row, ME</span></div>
       </div>
-      <div id="road-hud" hidden><div class="destination"><i id="dest-icon" data-i="cross"></i><span id="night-hud">N1</span><span id="destination-name">PHARMACY</span><strong id="remaining">700 m</strong></div><div class="speed"><b id="speed">0</b> km/h</div></div>
+      <div id="road-hud" hidden><div class="destination"><i id="dest-icon" data-i="cross"></i><span id="night-hud">N1</span><span id="destination-name">PHARMACY</span><strong id="remaining">700 m</strong></div><div class="speed"><b id="speed">0</b> <span id="speed-unit">km/h</span></div></div>
       <div id="toast" role="status"></div>
       <div class="screen-overlay" id="overlay" hidden>
         <div class="overlay-card">
@@ -53,8 +53,8 @@
       </div>
     </div>
     <div class="instruments" aria-label="Dashboard">
-      <div class="instrument"><span class="legend">Car health</span><div class="gauge" id="hearts" aria-label="4 of 4 health"></div></div>
-      <div class="instrument"><span class="legend">Heat level</span><div class="gauge" id="stars" aria-label="0 of 3 stars"></div></div>
+      <div class="instrument"><span class="legend" id="health-label">Car health</span><div class="gauge" id="hearts" aria-label="4 of 4 health"></div></div>
+      <div class="instrument"><span class="legend" id="heat-label">Heat level</span><div class="gauge" id="stars" aria-label="0 of 3 stars"></div></div>
       <div class="instrument"><span class="legend">Run cash</span><strong id="cash">$20.00</strong></div>
       <div class="instrument points"><span class="legend">Score</span><strong id="score">000000</strong></div>
     </div>
@@ -62,30 +62,31 @@
   <div class="mobile-controls" id="touch-controls" aria-label="Twin-stick controls" hidden>
     <button class="stick-zone drive-stick" id="drive-stick" type="button" aria-label="Drive stick. Left and right steer. Up accelerates, down brakes." aria-pressed="false">
       <span class="stick-base"><span class="stick-axis"></span><span class="stick-knob"><i data-i="wheel"></i></span></span>
-      <span class="stick-name">Drive</span>
+      <span class="stick-name" id="drive-label">Drive</span>
     </button>
-    <button class="pad-horn" id="pad-horn" type="button" aria-label="Blast shock horn"><i data-i="bolt"></i><span>Horn</span><span class="charge-track"><b id="pad-charge"></b></span></button>
+    <button class="pad-horn" id="pad-horn" type="button" aria-label="Blast shock horn"><i data-i="bolt"></i><span id="pad-action">Horn</span><span class="charge-track"><b id="pad-charge"></b></span></button>
     <button class="stick-zone aim-stick" id="aim-stick" type="button" aria-label="Aim and fire stick. Hold to shoot, drag to aim." aria-pressed="false">
       <span class="stick-base"><span class="stick-axis"></span><span class="stick-knob"><i data-i="reticle"></i></span></span>
-      <span class="stick-name">Aim / Fire</span>
+      <span class="stick-name" id="aim-label">Aim / Fire</span>
     </button>
   </div>
   <aside class="console">
     <section class="panel dispatch"><div class="panel-head"><h2><i data-i="radio"></i> Mission brief</h2><span class="signal" aria-hidden="true"><b></b><b></b><b></b><b></b></span></div>
       <div class="transmission"><div class="portrait"><img src="assets/girlfriend.png" alt="" draggable="false"></div><div><div class="sender">Girlfriend <i data-i="heart"></i></div><p id="message">“Babe, can you grab me a pack of tampons?”</p></div></div>
-      <ol class="objectives" id="objectives"><li class="current"><span class="step">01</span><span>Reach the pharmacy</span></li><li><span class="step">02</span><span>Buy a pack of tampons</span></li><li><span class="step">03</span><span>Make it home</span></li></ol>
-      <div class="bounty-tip"><span class="crew-dollar" aria-hidden="true">$</span><span>Ram a marked gangster for <b data-bounty="ram"></b> or shoot one for <b data-bounty="shot"></b>. Clean granny dodges earn <b>75–150 pts.</b></span></div>
+      <ol class="objectives" id="objectives"><li class="current"><span class="step">01</span><span>Reach the pharmacy</span></li><li><span class="step">02</span><span id="shop-objective">Find and buy a pack of tampons</span></li><li><span class="step">03</span><span>Make it home</span></li></ol>
+      <div class="bounty-tip" id="road-tip"><span class="crew-dollar" aria-hidden="true">$</span><span>Ram a marked gangster for <b data-bounty="ram"></b> or shoot one for <b data-bounty="shot"></b>. Clean granny dodges earn <b>75–150 pts.</b></span></div>
+      <div class="bounty-tip" id="shop-tip" hidden><i data-i="basket"></i><span>Tag blockers with the price gun. A <b>basket bash</b> clears space and swats incoming throws.</span></div>
     </section>
-    <section class="panel map-panel"><div class="panel-head"><h2><i data-i="map"></i> Route map</h2><span class="map-n"><i data-i="compass"></i>N</span></div>
+    <section class="panel map-panel"><div class="panel-head"><h2><i data-i="map"></i> <span id="map-title-text">Route map</span></h2><span class="map-n"><i data-i="compass"></i>N</span></div>
       <div class="map-frame"><canvas id="map" width="270" height="113" role="img" aria-label="Route from home to the pharmacy in Gull Harbor"></canvas></div>
-      <div class="map-key"><span><i class="home-key"></i> Home</span><span><i data-i="cross" class="pharmacy-key"></i> Pharmacy</span></div>
+      <div class="map-key"><span><i class="home-key"></i> <span id="map-home-text">Home</span></span><span><i data-i="cross" class="pharmacy-key"></i> <span id="map-goal-text">Pharmacy</span></span></div>
     </section>
   </aside>
 </div>
 <section class="controls-panel" aria-label="Keyboard controls">
   <h2><i data-i="gamepad"></i> Controls</h2>
-  <div class="key-list"><span><kbd class="wide-key">WASD / ↑↓←→</kbd> Drive</span><span><kbd class="wide-key">Mouse / IJKL</kbd> Aim &amp; fire</span><span><kbd class="wide-key">Space</kbd> Shock horn</span><span><kbd>P</kbd> Pause</span></div>
-  <div class="mobile-tip">Left stick steers. Push up for gas and down for brake. Hold and drag the right stick to aim and fire.</div>
+  <div class="key-list"><span><kbd class="wide-key">WASD / ↑↓←→</kbd> <span id="key-move">Drive</span></span><span><kbd class="wide-key">Mouse / IJKL</kbd> Aim &amp; fire</span><span><kbd class="wide-key">Space</kbd> <span id="key-action">Shock horn</span></span><span><kbd>P</kbd> Pause</span></div>
+  <div class="mobile-tip" id="mobile-tip">Left stick steers. Push up for gas and down for brake. Hold and drag the right stick to aim and fire.</div>
 </section>
 </main>
 </div>

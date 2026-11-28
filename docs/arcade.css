@@ -1465,3 +1465,18 @@ body.in-game {
   .in-game .overlay-card .action { min-height:38px; font-size:18px; }
   .in-game .overlay-art,.in-game .text-button { margin:3px 0; }
 }
+
+.screen[data-scene=pharmacy] .destination { border-left-color:#ffb0ce; }
+.screen[data-scene=pharmacy] .destination strong { color:#ffe099; }
+.screen[data-scene=pharmacy] .speed { border-color:#92967f; }
+.screen[data-scene=pharmacy] .speed.time-low { color:#ffab92; border-color:#e18673; }
+.screen[data-scene=pharmacy] .speed.time-low b { color:inherit; }
+#shop-tip i { flex:none; width:20px; height:20px; color:var(--amber); }
+.map-key span span { display:inline; }
+.page:has(.screen[data-scene=pharmacy]) .home-key {
+  background:#f8edce;
+  border:2px solid #8ff9dd;
+  border-radius:50%;
+  box-shadow:none;
+}
+.page:has(.screen[data-scene=pharmacy]) .pharmacy-key { color:#ffda96; }

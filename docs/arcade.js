@@ -1,10 +1,12 @@
-import { Run, GANGSTER_BOUNTIES, PACK_COST, driving, viewport } from "./engine.js";
+import { Run, GANGSTER_BOUNTIES, PACK_COST, playing, viewport } from "./engine.js";
 import { ROUTES, PARTS, readProfile, updateProfile, installPart, completeRoute } from "./campaign.js";
 import { Controls } from "./controls.js";
 import { renderStreet, paintPack } from "./street.js";
 import { drawMap, icon, setIcon } from "./interface-art.js";
 import { Sound } from "./sound.js";
-import { TRACKS } from "./score.js";
+import { TRACKS, PHARMACY_TRACK } from "./score.js";
+import { CLOSING_TIME, SHOP_HEARTS, BASH_DELAY } from "./pharmacy.js";
+import { renderPharmacy, drawPharmacyMap } from "./pharmacy-art.js";
 
 const $ = id => document.getElementById(id);
 const street = $("street"), map = $("map"), screen = $("screen");
@@ -25,6 +27,7 @@ const game = new Run();
 game.title(profile.selected, profile.parts);
 const controls = new Controls(game, { drive: $("drive-stick"), aim: $("aim-stick"), horn: $("pad-horn"), surface: street }, () => audio.unlock());
 let lastMode = "", toastUntil = 0, lastUi = -1, lastMap = "";
+let lastAisle = "";
 let previousFrame = 0, accumulator = 0;
 const STEP = 1 / 120;
 const money = cents => "$" + (cents / 100).toFixed(2);
@@ -39,7 +42,8 @@ for (const el of document.querySelectorAll("[data-bounty]")) {
 }
 const hornMeter = document.createElement("div");
 hornMeter.className = "horn-meter";
-hornMeter.append(icon("bolt"), document.createTextNode("Horn"));
+const meterLabel=document.createElement("span"); meterLabel.textContent="Horn";
+hornMeter.append(icon("bolt"),meterLabel);
 const meter = document.createElement("span");
 meter.className = "meter-chunks";
 for (let i = 0; i < 4; i++) meter.append(document.createElement("b"));
@@ -108,6 +112,7 @@ async function mainAction() {
       game.start(game.night,profile.parts); break;
     case "won": openGarage(); return;
     case "paused": game.resume(); break;
+    case "entrance": case "shopRetry": game.enterPharmacy(); break;
     case "store": game.buy(); break;
     default: return;
   }
@@ -121,7 +126,7 @@ async function titleScreen() {
   $("start").focus({preventScroll:true});
 }
 function togglePause() {
-  if (driving(game.mode)) game.pause();
+  if (playing(game.mode)) game.pause();
   else if (game.mode === "paused") { audio.unlock(); game.resume(); }
   refresh(true);
 }
@@ -133,11 +138,11 @@ window.addEventListener("keydown", event => {
   if (event.code === "Enter" || event.code === "NumpadEnter") {
     if (event.target instanceof HTMLButtonElement && event.target.getClientRects().length &&
         ![primary,$("start")].includes(event.target)) return;
-    if (!driving(game.mode)) { event.preventDefault(); if (!event.repeat) mainAction(); }
+    if (!playing(game.mode)) { event.preventDefault(); if (!event.repeat) mainAction(); }
     return;
   }
   if (event.code === "KeyP" || event.code === "Escape") {
-    if (driving(game.mode) || game.mode === "paused") { event.preventDefault(); if (!event.repeat) togglePause(); }
+    if (playing(game.mode) || game.mode === "paused") { event.preventDefault(); if (!event.repeat) togglePause(); }
     else if (game.mode === "garage" && event.code === "Escape") titleScreen();
     return;
   }
@@ -146,7 +151,7 @@ window.addEventListener("keydown", event => {
 window.addEventListener("keyup",event => controls.keyUp(event));
 function suspend() {
   controls.clear(); accumulator = 0; previousFrame = 0;
-  if (driving(game.mode)) { game.pause(); refresh(true); }
+  if (playing(game.mode)) { game.pause(); refresh(true); }
 }
 window.addEventListener("blur",suspend);
 document.addEventListener("visibilitychange",() => { if (document.hidden) suspend(); });
@@ -158,31 +163,40 @@ window.addEventListener("storage",() => {
 });
 
 function gauge(id, count, max, on, off, word) {
-  const root = $(id), key = count + "/" + max;
+  const root = $(id), key = [count,max,on,off,word].join("/");
   if (root.dataset.value === key) return;
   root.dataset.value = key; root.replaceChildren();
   for (let i = 0; i < max; i++) root.append(icon(i < count ? on : off, i < count ? "" : "dim"));
   root.setAttribute("aria-label",count + " of " + max + " " + word);
 }
 function updateScore() {
-  gauge("hearts",game.hull,game.maxHull,"heart","heartOff","health");
-  gauge("stars",game.heat,3,"star","starOff","heat");
+  const shop=game.shop;
+  gauge("hearts",shop?shop.player.hp:game.hull,shop?SHOP_HEARTS:game.maxHull,"heart","heartOff",shop?"shopper health":"health");
+  gauge("stars",shop?shop.cleared:game.heat,3,"star","starOff",shop?"aisles cleared":"heat");
   setText($("cash"),money(game.mode === "garage" ? profile.bank : game.cash));
   setText($("score"),padded(game.score()));
-  setText($("speed"),Math.round(game.speed*3.6));
-  setText($("remaining"),Math.max(0,Math.ceil((game.length-game.dist)/5)*5) + " m");
-  const charge = Math.max(0,1-game.cooldown/1.35);
+  setText($("speed"),shop ? duration(Math.ceil(CLOSING_TIME-shop.time)) : Math.round(game.speed*3.6));
+  setText($("speed-unit"),shop ? "LEFT" : "km/h");
+  $("speed").parentElement.classList.toggle("time-low",!!shop && CLOSING_TIME-shop.time<=20);
+  const goal=shop && ({exit:"Next aisle",pack:"Grab box",register:"Checkout"})[shop.phase];
+  setText($("remaining"),shop ? goal || shop.remaining+" left" : Math.max(0,Math.ceil((game.length-game.dist)/5)*5)+" m");
+  const charge = shop ? Math.max(0,1-shop.cooldown/BASH_DELAY) : Math.max(0,1-game.cooldown/1.35);
   Array.from(meter.children).forEach((chunk,i) => chunk.classList.toggle("charged",i < Math.floor(charge*4)));
   $("pad-charge").style.transform = "scaleX(" + charge.toFixed(2) + ")";
 }
 function routeUI() {
+  if (game.shop) {
+    const shop=game.shop, key=["shop",map.width,map.height,shop.roomIndex,Math.floor(shop.time*5),shop.phase].join("/");
+    if (lastMap!==key && map.width && map.height) { drawPharmacyMap(map,shop); lastMap=key; }
+    return;
+  }
   const p = game.leg ? 1-game.dist/game.length : game.dist/game.length;
   const live = game.mode !== "title" && game.mode !== "garage";
   const key = [map.width,map.height,Math.round(p*180),live,game.night].join("/");
   if (key !== lastMap && map.width && map.height) { drawMap(map,p,live,game.night); lastMap = key; }
 }
 function setObjectives() {
-  const stage = game.mode === "won" ? 3 : game.pack ? 2 : game.mode === "store" ? 1 : 0;
+  const stage = game.mode === "won" ? 3 : game.pack ? 2 : (game.shop || game.mode==="entrance") ? 1 : 0;
   Array.from($("objectives").children).forEach((li,i) => {
     li.classList.toggle("current",i===stage); li.classList.toggle("done",i<stage);
     setText(li.firstElementChild,i < stage ? "✓" : "0"+(i+1));
@@ -196,11 +210,15 @@ function setObjectives() {
   setText($("message"), game.mode === "won" ? "“You got the right ones! Love you. Where’s the hubcap?”"
     : game.mode === "lost" ? "“You’re okay, right? I can come get you.”"
     : game.mode === "store" ? "“Yep, those are the ones. Pink box. Thank you!”"
+    : game.shop ? "“Pink box in personal care. And please tell me that was a freezer making that noise.”"
     : game.pack ? "“I left the porch light on. See you in a minute.”" : request[game.night]);
   setText($("district-title"),"Night "+(game.night+1)+" · "+game.route.name+", ME");
-  musicButton.title = "Toggle music · " + TRACKS[game.night].name;
-  setText($("night-hud"),"N"+(game.night+1));
-  setText($("destination-name"),game.pack ? "HOME" : "PHARMACY");
+  const shop=game.shop;
+  const shopGoal = shop && ({exit:"Head to the next aisle",pack:"Pick up the pink box",register:"Take the pink box to checkout"})[shop.phase];
+  setText($("shop-objective"),shop ? shopGoal || "Clear the "+shop.room.name.toLowerCase()+" aisle" : "Find and buy a pack of tampons");
+  musicButton.title = "Toggle music · " + (shop ? PHARMACY_TRACK : TRACKS[game.night]).name;
+  setText($("night-hud"),shop ? (shop.roomIndex+1)+"/3" : "N"+(game.night+1));
+  setText($("destination-name"),shop ? shop.room.name.toUpperCase() : game.pack ? "HOME" : "PHARMACY");
   setIcon($("dest-icon"),game.pack ? "home" : "cross");
   setText($("start-label"),profile.cleared ? "Start night "+(profile.selected+1) : "Start run");
 }
@@ -267,11 +285,20 @@ function showCard() {
     heading = "The garage";
   } else if (game.mode === "paused") {
     label = "Night "+(game.night+1)+" · "+game.route.name; heading="Paused"; act="Resume run";
-    body = game.pack ? "Your girlfriend is waiting at home." : "The pharmacy is still open.";
+    body = game.shop ? "The closing clock is paused." : game.pack ? "Your girlfriend is waiting at home." : "The pharmacy is still open.";
     art.append(icon("pause","large-icon"));
+  } else if (game.mode === "entrance") {
+    label=game.route.name+" Pharmacy"; heading="Cleanup on aisle three"; act="Enter pharmacy"; symbol="basket";
+    body="Clear three aisles, grab the pink box, then reach checkout before the 1:50 closing bell. Move and aim with the twin sticks or WASD and mouse. Bash with the basket button or Space.";
+    art.append(icon("basket","large-icon"));
+  } else if (game.mode === "shopRetry") {
+    label=game.shop.room.name+" · Aisle "+(game.shop.roomIndex+1);
+    heading=game.shop.result==="closed"?"Closing time!":"Carted out!";
+    body="Try again from the sliding doors. Your coupe and road cash are waiting outside.";
+    act="Retry pharmacy";symbol="retry";art.append(icon("basket","large-icon"));
   } else if (game.mode === "store") {
     label=game.route.name+" Pharmacy"; heading="The usual, please."; act="Buy pack · "+money(PACK_COST); symbol="check";
-    body="One pack of tampons. Your total is "+money(PACK_COST)+".";
+    body="One pink box. Three aisles in "+duration(game.shop.time)+". Your total is "+money(PACK_COST)+".";
     const pack=document.createElement("canvas"); paintPack(pack); art.append(pack);
   } else if (game.mode === "won" || game.mode === "lost") {
     const freshUnlock=game.night>=profile.cleared;
@@ -287,7 +314,7 @@ function showCard() {
   setText($("overlay-label"),label); setText($("overlay-title"),heading); $("overlay-body").textContent=body;
   if (game.mode === "paused") {
     const track = document.createElement("span"); track.className = "results track-title";
-    track.append(icon("music"), document.createTextNode(TRACKS[game.night].name));
+    track.append(icon("music"), document.createTextNode((game.shop ? PHARMACY_TRACK : TRACKS[game.night]).name));
     $("overlay-body").append(track);
   }
   if (game.mode==="won" || game.mode==="lost") {
@@ -308,7 +335,22 @@ function showCard() {
 function modeUI() {
   controls.clear(); accumulator=0;
   audio.setScene(game.mode, game.night);
-  const title=game.mode==="title", go=driving(game.mode), card=!title&&!go;
+  const title=game.mode==="title", go=playing(game.mode), card=!title&&!go;
+  const shop=!!game.shop;
+  screen.dataset.scene=shop?"pharmacy":"road";
+  setText($("health-label"),shop?"Shopper HP":"Car health"); setText($("heat-label"),shop?"Aisles":"Heat level");
+  setText(meterLabel,shop?"Bash":"Horn"); setText($("drive-label"),shop?"Move":"Drive");
+  setText($("aim-label"),shop?"Aim / Tag":"Aim / Fire"); setText($("pad-action"),shop?"Bash":"Horn");
+  $("drive-stick").setAttribute("aria-label",shop?"Move stick. Walk in any direction.":"Drive stick. Left and right steer. Up accelerates, down brakes.");
+  $("aim-stick").setAttribute("aria-label",shop?"Aim and tag stick. Hold and drag to fire the price gun.":"Aim and fire stick. Hold to shoot, drag to aim.");
+  $("pad-horn").setAttribute("aria-label",shop?"Swing shopping basket":"Blast shock horn");
+  setIcon($("drive-stick").querySelector("i"),shop?"compass":"wheel"); setIcon($("pad-horn").querySelector("i"),shop?"basket":"bolt");
+  setText($("key-move"),shop?"Move":"Drive");setText($("key-action"),shop?"Basket bash":"Shock horn");
+  setText($("mobile-tip"),shop?"Walk with the left stick. Aim and tag with the right. Bash swings your basket.":"Left stick steers. Push up for gas and down for brake. Hold and drag the right stick to aim and fire.");
+  $("shop-tip").hidden=!shop;$("road-tip").hidden=shop;
+  setText($("map-title-text"),shop?"Store map":"Route map");setText($("map-home-text"),shop?"You":"Home");setText($("map-goal-text"),shop?"Objective":"Pharmacy");
+  map.setAttribute("aria-label",shop?"Pharmacy floor plan, your position and the aisle objective":"Route from home to the pharmacy in Gull Harbor");
+  street.setAttribute("aria-label",shop?"Pharmacy floor. Move with the left stick or WASD, aim and tag with the right stick or mouse. Bash to clear space.":"Overhead road. Drive with the left stick, aim and fire with the right stick, or use keyboard and mouse.");
   document.body.classList.toggle("in-game",!title);
   screen.dataset.mode=title?"title":"road"; cover.hidden=!title; street.hidden=title;
   hud.hidden=!go; overlay.hidden=!card; $("touch-controls").hidden=!go;
@@ -325,7 +367,13 @@ function modeUI() {
 }
 function refresh(force=false) {
   if (game.mode!==lastMode) { lastMode=game.mode; modeUI(); force=true; }
+  const aisle=game.shop ? game.shop.roomIndex+"/"+game.shop.phase : "";
+  if (aisle!==lastAisle) { lastAisle=aisle; setObjectives();force=true; }
   if (force) { updateScore(); routeUI(); }
+}
+function renderGame(input) {
+  if (game.shop) renderPharmacy(street,game.shop,motion.matches);
+  else renderStreet(street,game,input,motion.matches);
 }
 function resizeStreet() {
   const bounds=screen.getBoundingClientRect();
@@ -334,7 +382,7 @@ function resizeStreet() {
   if (street.width!==view.w) street.width=view.w;
   if (street.height!==view.h) street.height=view.h;
   game.viewTop=view.top; game.viewBottom=view.bottom;
-  if (game.mode!=="title") renderStreet(street,game,controls.read(),motion.matches);
+  if (game.mode!=="title") renderGame(controls.read());
 }
 function resizeMap() {
   const box=map.parentElement.getBoundingClientRect();
@@ -354,7 +402,7 @@ function deliverEvents(seconds) {
     if (event.text) latest=event.text;
   }
   game.events.length=0;
-  if (latest && driving(game.mode)) {
+  if (latest && playing(game.mode)) {
     setText($("toast"),latest); $("toast").classList.add("show"); toastUntil=seconds+1.28;
   }
 }
@@ -363,15 +411,15 @@ function frame(time) {
   const seconds=time/1000, delta=previousFrame?Math.min(.085,(time-previousFrame)/1000):0;
   previousFrame=time;
   if (document.hidden) return;
-  let active=driving(game.mode);
+  let active=playing(game.mode);
   if (active) {
     const input=controls.read(); accumulator+=delta;
-    while (accumulator>=STEP && driving(game.mode)) { game.tick(STEP,input); accumulator-=STEP; }
-    active=driving(game.mode);
-    renderStreet(street,game,input,motion.matches);
+    while (accumulator>=STEP && playing(game.mode)) { game.tick(STEP,input); accumulator-=STEP; }
+    active=playing(game.mode);
+    renderGame(input);
   }
   if (game.events.length) deliverEvents(seconds);
-  refresh(); audio.music(game.heat);
+  refresh(); audio.music(game.shop ? Math.min(3,game.shop.enemies.length) : game.heat);
   if (active && seconds-lastUi>.065) { updateScore(); routeUI(); lastUi=seconds; }
   if (toastUntil && seconds>toastUntil) { $("toast").classList.remove("show"); toastUntil=0; }
 }

@@ -1,4 +1,5 @@
-import { clamp, driving, PLAYER_Y } from "./engine.js";
+import { clamp, playing, PLAYER_Y } from "./engine.js";
+import { pharmacyCamera } from "./pharmacy.js";
 
 const keys = new Set([
   "KeyW", "KeyA", "KeyS", "KeyD", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
@@ -66,7 +67,7 @@ export class Controls {
     this.held = new Set();
     this.mouseId = this.hornId = null;
     this.mousePoint = null;
-    const enabled = () => driving(game.mode);
+    const enabled = () => playing(game.mode);
     this.drive = new Stick(elements.drive, enabled, first => { if (first) unlock(); });
     this.aim = new Stick(elements.aim, enabled, first => {
       game.aim(this.aim.x, this.aim.y);
@@ -88,10 +89,9 @@ export class Controls {
     const mouseAim = event => {
       const b = surface.getBoundingClientRect();
       if (!b.width || !b.height) return;
-      const wx = (event.clientX - b.left) / b.width * surface.width - surface.width / 2 + 160;
-      const wy = (event.clientY - b.top) / b.height * surface.height + game.viewTop;
-      this.mousePoint = { x: wx, y: wy };
-      game.aim(wx - game.x, wy - PLAYER_Y);
+      this.mousePoint = { x:(event.clientX-b.left)/b.width, y:(event.clientY-b.top)/b.height };
+      const dir=this.mouseDirection();
+      game.aim(dir.x,dir.y);
     };
     surface.addEventListener("pointermove", event => {
       if (enabled() && this.aim.id === null && (event.pointerType === "mouse" || event.pointerType === "pen")) mouseAim(event);
@@ -109,8 +109,17 @@ export class Controls {
       });
     }
   }
+  mouseDirection() {
+    const game=this.game, surface=this.surface;
+    const x=this.mousePoint.x*surface.width, y=this.mousePoint.y*surface.height;
+    if (game.mode==="pharmacy") {
+      const shop=game.shop, camera=pharmacyCamera(shop,surface.width,surface.height);
+      return {x:x+camera.x-shop.player.x,y:y+camera.y-shop.player.y};
+    }
+    return {x:x-surface.width/2+160-game.x,y:y+game.viewTop-PLAYER_Y};
+  }
   keyDown(event) {
-    if (!driving(this.game.mode) || !keys.has(event.code)) return;
+    if (!playing(this.game.mode) || !keys.has(event.code)) return;
     event.preventDefault();
     this.held.add(event.code);
     if (event.repeat) return;
@@ -131,8 +140,8 @@ export class Controls {
     const throttle = this.drive.id === null ? Number(up) - Number(down) : -this.drive.y;
     let ax = ix, ay = iy;
     if (this.aim.id !== null) { ax = this.aim.x; ay = this.aim.y; }
-    else if (!ix && !iy && this.mouseId !== null && this.mousePoint) {
-      ax = this.mousePoint.x - this.game.x; ay = this.mousePoint.y - PLAYER_Y;
+    else if (!ix && !iy && this.mousePoint && (this.mouseId !== null || this.game.mode==="pharmacy")) {
+      const dir=this.mouseDirection(); ax=dir.x; ay=dir.y;
     }
     return {
       steer: this.drive.id !== null || (this.drive.used && !right && !left) ? this.drive.x : undefined, right, left,
@@ -143,7 +152,7 @@ export class Controls {
     };
   }
   clear() {
-    this.held.clear(); this.drive.clear(); this.aim.clear();
+    this.held.clear(); this.drive.clear(); this.aim.clear(); this.mousePoint=null;
     const mouse = this.mouseId, horn = this.hornId;
     this.mouseId = this.hornId = null;
     if (mouse !== null && this.surface.hasPointerCapture?.(mouse)) this.surface.releasePointerCapture(mouse);
