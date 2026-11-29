@@ -9,6 +9,7 @@ export const PACK_COST = 799;
 export const PLAYER_Y = 186;
 export const ROAD = { left: 58, right: 262, lanes: [83, 133, 187, 237] };
 export const PARK_LEAD = 36, PARK_X = ROAD.right - 13;
+export const HOME_LEAD = 30, DRIVEWAY_X = 305, DRIVEWAY_Y = PLAYER_Y - 32;
 export const GANGSTER_BOUNTIES = {
   ram: { label: "Ram bounty", cents: 1000, points: 250 },
   shot: { label: "Shot bounty", cents: 500, points: 125 }
@@ -22,9 +23,20 @@ const HAZARDS = [
 const HORN_RANGE = 77;
 export const driving = mode => mode === "outbound" || mode === "return";
 export const controllable = mode => driving(mode) || mode === "pharmacy";
-export const playing = mode => controllable(mode) || mode === "parking";
+export const autoDriving = mode => mode === "parking" || mode === "departing" || mode === "arriving";
+export const playing = mode => controllable(mode) || autoDriving(mode);
 export const hostile = a => a.kind === "cop" || a.kind === "gang";
 export const civilian = a => a.kind === "grandma" || a.kind === "cat" || a.kind === "dog";
+
+export function streetPan(run, width) {
+  if (run.parking) return clamp((426-width)*.40, 0, 58)*run.parking.progress;
+  const distance = run.leg ? run.length-run.dist : run.dist;
+  return clamp((432-width)/2, 0, 85)*clamp(1-distance/42, 0, 1);
+}
+
+function parkingProgress(t, initialSlope) {
+  return t*t*(3-2*t) + initialSlope*t*(1-t)**2;
+}
 
 export function viewport(width, height) {
   const scale = Math.min(height / 256, width / 250);
@@ -50,7 +62,7 @@ export class Run {
     this.rapid = parts.includes("loader");
     this.maxHull = MAX_HULL + Number(parts.includes("armor"));
     Object.assign(this, {
-      mode: "outbound", previous: null, shop: null, parking: null, leg: 0, dist: 0, speed: 15,
+      mode: "outbound", previous: null, shop: null, parking: null, driveway: null, leg: 0, dist: 0, speed: 15,
       x: 180, vx: 0, lean: 0, time: 0, points: 0, hull: this.maxHull, cash: 2000,
       pack: false, boughtFlow: null, heat: 0, blasted: 0, dodged: 0, bumps: 0,
       bounties: 0, bountyCash: 0, grannies: 0, wrecks: 0, offRoad: 0, settled: false,
@@ -62,6 +74,7 @@ export class Run {
   }
   start(night = 0, parts = []) {
     this.reset(night, parts);
+    this.beginDriveway(true);
     this.mode = "call";
     this.speed = 0;
     this.notice("", "call");
@@ -70,8 +83,7 @@ export class Run {
     if (this.mode === "call") {
       this.mode = "request";
     } else if (this.mode === "request") {
-      this.mode = "outbound";
-      this.speed = 15;
+      this.mode = "departing";
       this.notice("Lucy’s list · " + this.route.order.label + " flow", "start");
     }
   }
@@ -121,7 +133,7 @@ export class Run {
     return Math.max(0, Math.floor(this.points + (this.shop?.points || 0) + this.dist + this.leg * this.length));
   }
   get finishDistance() {
-    return this.leg === 0 ? this.length - PARK_LEAD : this.length;
+    return this.length - (this.leg === 0 ? PARK_LEAD : HOME_LEAD);
   }
   reachStop() {
     if (this.mode === "outbound") {
@@ -135,10 +147,53 @@ export class Run {
       return;
     }
     if (this.mode !== "return") return;
-    this.dist = this.length;
-    this.speed = this.vx = this.ring = this.muzzle = 0;
-    this.actors = []; this.shots = []; this.popups = [];
-    this.mode = "won"; this.points += this.hull * 75; this.notice("", "win");
+    this.dist = this.finishDistance;
+    this.beginDriveway(false);
+  }
+  beginDriveway(leaving) {
+    const startSpeed = leaving ? 0 : this.speed;
+    this.driveway = {
+      leaving, elapsed:0, progress:0, laneX:leaving ? ROAD.lanes[2] : this.x,
+      duration:leaving ? 2.35 : clamp(2*HOME_LEAD / Math.max(startSpeed,1), 2.6, 3.8),
+      startSpeed, startAngle:leaving ? Math.PI/2 : this.lean*.17,
+      y:leaving ? DRIVEWAY_Y : PLAYER_Y, angle:leaving ? Math.PI/2 : this.lean*.17
+    };
+    if (leaving) this.x = DRIVEWAY_X;
+    this.mode = leaving ? "departing" : "arriving";
+    this.vx = this.lean = this.ring = this.muzzle = this.shake = this.invul = 0;
+    this.actors = []; this.shots = []; this.popups = []; this.stripes = [];
+    this.sparks = []; this.explosions = [];
+  }
+  driveHomePath(dt) {
+    const d = this.driveway;
+    d.elapsed += dt;
+    const t = clamp((d.elapsed - (d.leaving ? .25 : 0)) / d.duration, 0, 1);
+    const slope = d.startSpeed * d.duration / HOME_LEAD;
+    const p = parkingProgress(t,slope), across = DRIVEWAY_X - d.laneX;
+    const rise = PLAYER_Y - DRIVEWAY_Y;
+    d.progress = p;
+    // Both curves are tangent to the curb lane and to the garage door.
+    if (d.leaving) {
+      this.x = d.laneX + across*(1-p)**2;
+      d.y = DRIVEWAY_Y + rise*p*p;
+      d.angle = Math.atan2(across*(1-p),rise*p);
+      this.speed = 3*t*(1-t)*Math.hypot(across*(1-p),rise*p)/d.duration;
+    } else {
+      this.dist = this.length - HOME_LEAD*(1-p);
+      this.x = d.laneX + across*p*p;
+      d.y = DRIVEWAY_Y - HOME_LEAD*4*(1-p) + (rise + HOME_LEAD*4)*(1-p)**2;
+      d.angle = Math.atan2(across*p,(rise+HOME_LEAD*4)*(1-p)) + d.startAngle*(1-p)**8;
+      this.speed = HOME_LEAD / d.duration * (1-t)*(6*t+slope*(1-3*t));
+    }
+    if (d.elapsed < d.duration + (d.leaving ? .52 : .6)) return;
+    if (d.leaving) {
+      this.driveway = null;
+      this.mode = "outbound";
+    } else {
+      this.mode = "won";
+      this.points += this.hull * 75;
+      this.notice("", "win");
+    }
   }
   park(dt) {
     const p = this.parking, previous = this.dist;
@@ -146,7 +201,7 @@ export class Run {
     const t = Math.min(1, p.elapsed / p.duration);
     // Match the incoming speed, then finish the approach with zero forward and lateral speed.
     const slope = p.arrivalSpeed*p.duration/PARK_LEAD;
-    const progress = t*t*(3-2*t) + slope*t*(1-t)**2;
+    const progress = parkingProgress(t,slope);
     p.progress = progress;
     this.dist = this.length - PARK_LEAD * (1-progress);
     this.speed = PARK_LEAD/p.duration * (1-t) * (6*t+slope*(1-3*t));
@@ -406,6 +461,9 @@ export class Run {
     }
   }
   tick(dt, input = {}) {
+    if (this.mode === "departing" || this.mode === "arriving") {
+      this.time += dt; this.driveHomePath(dt); return;
+    }
     if (this.mode === "parking") { this.time += dt; this.park(dt); return; }
     if (this.mode === "pharmacy") {
       this.time += dt;

@@ -1,4 +1,4 @@
-import { Run, GANGSTER_BOUNTIES, PACK_COST, playing, viewport } from "./engine.js";
+import { Run, GANGSTER_BOUNTIES, PACK_COST, playing, autoDriving, viewport } from "./engine.js";
 import { ROUTES, PARTS, FLOW_PACKS, PROFILE_KEY, LEGACY_PROFILE_KEY, readProfile, updateProfile, startCampaign, installPart, completeRoute } from "./campaign.js";
 import { Controls } from "./controls.js";
 import { renderStreet, paintPack } from "./street.js";
@@ -267,7 +267,8 @@ function updateScore() {
   setText($("speed-unit"),shop ? "LEFT" : "km/h");
   $("speed").parentElement.classList.toggle("time-low",!!shop && CLOSING_TIME-shop.time<=20);
   const goal=shop && ({exit:"Next aisle",pack:"Tampon shelf",choose:"Choose pack",register:"Checkout"})[shop.phase];
-  setText($("remaining"),shop ? goal || shop.remaining+" left" : game.mode==="parking" ? "Curbside" : Math.max(0,Math.ceil((game.finishDistance-game.dist)/5)*5)+" m");
+  const roadRemaining = game.mode==="parking" ? "Curbside" : game.driveway ? "Driveway" : Math.max(0,Math.ceil((game.length-game.dist)/5)*5)+" m";
+  setText($("remaining"),shop ? goal || shop.remaining+" left" : roadRemaining);
   const charge = shop ? Math.max(0,1-shop.cooldown/BASH_DELAY) : Math.max(0,1-game.cooldown/1.35);
   Array.from(meter.children).forEach((chunk,i) => chunk.classList.toggle("charged",i < Math.floor(charge*4)));
   $("pad-charge").style.transform = "scaleX(" + charge.toFixed(2) + ")";
@@ -304,7 +305,8 @@ function setObjectives() {
   $("hud-order").style.setProperty("--pack-color",order.color);
   musicButton.title = "Toggle music · " + (shop ? PHARMACY_TRACK : TRACKS[game.night]).name;
   setText($("night-hud"),shop ? (shop.roomIndex+1)+"/3" : "N"+(game.night+1));
-  setText($("destination-name"),shop ? shop.room.name.toUpperCase() : game.mode==="parking" ? "AUTO-PARK" : game.pack ? "HOME" : "PHARMACY");
+  const roadGoal = game.mode==="departing" ? "BACKING OUT" : autoDriving(game.mode) ? "AUTO-PARK" : game.pack ? "HOME" : "PHARMACY";
+  setText($("destination-name"),shop ? shop.room.name.toUpperCase() : roadGoal);
   setIcon($("dest-icon"),game.pack ? "home" : "cross");
   if (game.mode === "title") {
     const saved = Boolean(profile.campaignId);
@@ -418,7 +420,7 @@ function showCard() {
     const won=game.mode==="won";
     label="Night "+(game.night+1)+" · "+game.route.name;
     heading=won?"Pack delivered!":"Wrecked!";
-    body=won?(game.night<ROUTES.length-1?(freshUnlock?ROUTES[game.night+1].name+" unlocked. ":"")+"$12.01 in change went to the garage.":"All three routes cleared. “Thanks, babe. Did you keep the receipt?”")
+    body=won?(game.night<ROUTES.length-1?(freshUnlock?ROUTES[game.night+1].name+" unlocked. ":"")+money(game.cash-game.bountyCash)+" in change went to the garage.":"All three routes cleared. “Thanks, babe. Did you keep the receipt?”")
       :game.pack?"The pack is fine. Your coupe needs a tow.":"Your coupe needs a tow. The pharmacy is still open.";
     act=won?"Visit garage":"Retry night "+(game.night+1); symbol=won?"wrench":"retry";
     art.append(icon(won?"heart":"bolt","large-icon"));
@@ -450,7 +452,7 @@ function modeUI() {
   const title=game.mode==="title", go=playing(game.mode), card=!title&&!go;
   const shop=!!game.shop;
   screen.dataset.scene=shop?"pharmacy":"road";
-  screen.dataset.parking=String(game.mode==="parking");
+  screen.dataset.parking=String(autoDriving(game.mode));
   setText($("health-label"),shop?"Shopper HP":"Car health"); setText($("heat-label"),shop?"Aisles":"Heat level");
   setText(meterLabel,shop?"Bash":"Horn"); setText($("drive-label"),shop?"Move":"Drive");
   setText($("aim-label"),shop?"Aim / Tag":"Aim / Fire"); setText($("pad-action"),shop?"Bash":"Horn");
@@ -467,7 +469,7 @@ function modeUI() {
   document.body.classList.toggle("in-game",!title);
   screen.dataset.mode=title?"title":"road"; cover.hidden=!title; street.hidden=title;
   hud.hidden=!go; overlay.hidden=!card; $("touch-controls").hidden=!go;
-  $("touch-controls").inert=game.mode==="parking";
+  $("touch-controls").inert=autoDriving(game.mode);
   pauseButton.hidden=!(go||game.mode==="paused");
   bestTag.hidden=!best; setText(bestTag,"Best "+padded(best));
   setText(pauseButton.querySelector("span"),game.mode==="paused"?"Resume":"Pause");

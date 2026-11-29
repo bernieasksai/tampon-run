@@ -7,7 +7,7 @@ Choose **New Game** to start Night 1 at Harbor Row. If you already have a campai
 
 ## Inside the pharmacy
 
-Each night starts with a call from Lucy, the driver’s Latina girlfriend. Ask which tampons she needs, then grab the keys. Her shopping list stays on the dashboard. On the final 36 meters of the outbound trip the coupe signals, pulls up to the pharmacy door and parks itself.
+Each night starts with a call from Lucy, the driver’s Latina girlfriend. Ask which tampons she needs, then grab the keys. The coupe backs out of the driveway and gives you the wheel once it lines up with the street. Her shopping list stays on the dashboard. On the final 36 meters of the outbound trip the coupe signals, pulls up to the pharmacy door and parks itself. Bring the pack back to the porch light and the coupe turns into the same driveway before the night pays out.
 
 Choose **Enter pharmacy** and fight through Produce, Frozen Foods and Personal Care. Walk to the tampon shelf, choose the light-, medium- or heavy-flow box Lucy asked for, and carry it to checkout. Picking the wrong box lets you choose again. The 1:50 closing clock pauses while you read the shelf. Getting knocked out or missing the bell lets you retry from the sliding doors with your car and road cash intact.
 

@@ -1,4 +1,4 @@
-import { PLAYER_Y, PARK_X, ROAD, civilian } from "./engine.js";
+import { PLAYER_Y, PARK_X, DRIVEWAY_Y, ROAD, civilian, streetPan } from "./engine.js";
 import { FLOW_PACKS } from "./campaign.js";
 
 const TILE_W = 768, TILE_H = 186, SHIFT = (TILE_W - 320) / 2;
@@ -309,16 +309,46 @@ function cone(c,x,y) {
   R(c,"#1a202c",x-3,y+2,7,2);R(c,"#e4895a",x-2,y,5,2);R(c,"#ead2ab",x-1,y-2,3,2);R(c,"#e4895a",x,y-4,1,2);
 }
 function stop(c,s) {
+  const homeY = DRIVEWAY_Y + (s.leg ? s.dist-s.length : s.dist)*4;
+  if (homeY >= s.viewTop-92 && homeY <= s.viewBottom+95) homeFront(c,Math.round(homeY));
   const y=PLAYER_Y-(s.length-s.dist)*4;
   if(y<s.viewTop-70||y>s.viewBottom+65)return;
-  if(s.leg===0) { pharmacyFront(c,Math.round(y)); return; }
-  const color="#ff929a";
-  R(c,"#333b45",247,y-23,15,47);
-  for(let i=0;i<40;i+=8)R(c,color,259,y-20+i,3,4);
-  R(c,"#1c2831",265,y-22,31,23);R(c,color,266,y-22,29,2);
-  poly(c,color,[[272,y-11],[280,y-18],[288,y-11]]);
-  R(c,color,274,y-11,12,8);R(c,"#243845",279,y-8,3,5);
-  cone(c,250,y-24);cone(c,250,y+23);
+  if(s.leg===0) pharmacyFront(c,Math.round(y));
+}
+function cottage(c,x,y,roof) {
+  // Shingles, a brick chimney and warm front windows read at the game's native scale.
+  R(c,"#202c32",x+3,y+5,69,47); R(c,"#bac3ab",x+2,y+26,63,17);
+  for(let row=29;row<42;row+=4)R(c,"#829b98",x+2,y+row,63,1);
+  poly(c,"#26343a",[[x-3,y+27],[x+5,y+1],[x+57,y+1],[x+68,y+27],[x+65,y+30],[x-3,y+30]]);
+  poly(c,roof,[[x-2,y+26],[x+6,y+2],[x+56,y+2],[x+66,y+26]]);
+  for(let row=6;row<26;row+=5)R(c,"#534758",x+6-(row>>3),y+row,50+2*(row>>3),1);
+  R(c,"#c09083",x+6,y+1,51,2); R(c,"#e0ceaa",x-2,y+27,69,2);
+  R(c,"#624451",x+43,y-5,7,14); R(c,"#bb836d",x+42,y-6,9,3);
+  for(const wx of [8,43]){
+    R(c,"#354754",x+wx,y+30,13,10); R(c,"#ffd58e",x+wx+2,y+31,9,7);
+    R(c,"#a26c59",x+wx+6,y+31,1,7); R(c,"#9c7869",x+wx+2,y+34,9,1);
+  }
+  R(c,"#435d63",x+28,y+30,9,13); R(c,"#ffe4b2",x+34,y+37,1,1);
+  R(c,"#89958a",x+25,y+43,16,3);
+}
+function homeFront(c,y) {
+  R(c,"#354c42",264,y-86,157,171); R(c,"#405749",280,y-80,130,156);
+  for(const fy of [-82,78]){
+    R(c,"#a19880",275,y+fy,134,2);
+    for(let fx=275;fx<410;fx+=9)R(c,"#d2c6a6",fx,y+fy-2,3,6);
+  }
+  R(c,"#687577",258,y-15,70,32); R(c,"#9a9d8e",262,y-15,65,2);
+  R(c,"#555f62",263,y+15,64,2);
+  for(const sx of [273,292,313])R(c,"#576466",sx,y-12,1,25);
+  R(c,"#25343c",325,y-17,46,35); R(c,"#97aaa0",324,y-18,43,31);
+  R(c,"#d8ceb1",324,y-15,6,27);
+  for(let slat=-13;slat<12;slat+=5)R(c,"#758781",324,y+slat,6,1);
+  cottage(c,313,y-60,"#865a66");
+  R(c,"#635b53",295,y-31,40,6); R(c,"#b3ab92",295,y-30,40,2);
+  lamp(c,320,y-18,-1);
+  R(c,"#c1b39c",271,y+20,2,8); R(c,"#24333c",267,y+17,10,5);
+  R(c,"#7bb4ae",267,y+16,9,4); R(c,"#ed816f",274,y+14,2,4);
+  tree(c,296,y+52,1); tree(c,389,y-40); tree(c,383,y+49,1);
 }
 function pharmacyFront(c,y) {
   // The curb bay and the door share the same world anchor as the end of the parking path.
@@ -472,7 +502,7 @@ export function renderStreet(canvas,s,input,reducedMotion) {
   c.setTransform(1,0,0,1,0,0);R(c,"#202b36",0,0,w,h);
   c.save();
   const dx=!reducedMotion && s.shake>0 ? Math.round(Math.sin(s.time*91)*s.shake*9) : 0;
-  const curbPan=s.parking ? Math.max(0,Math.min(58,(426-w)*.40))*s.parking.progress : 0;
+  const curbPan=streetPan(s,w);
   c.translate(Math.round(w/2-160+dx-curbPan),-s.viewTop);
   const offset=88+(s.leg ? s.length-s.dist : s.dist)*4;
   const base=Math.floor(offset/TILE_H), firstY=Math.floor(offset%TILE_H)-TILE_H;
@@ -488,14 +518,22 @@ export function renderStreet(canvas,s,input,reducedMotion) {
   stop(c,s);
   for(const a of s.actors)drawActor(c,a,s);
   if(!(s.invul>0 && s.hull<s.maxHull && Math.floor(s.invul*8)%2===0)){
-    const angle=s.parking ? s.parking.angle : s.lean*.17;
-    drawCar(c,playerSprite,s.x,PLAYER_Y,angle,"player",s.time,0,Boolean(s.parking) || input.brake);
-    if (s.parking) {
-      c.save();c.translate(s.x,PLAYER_Y);c.rotate(angle);
+    const path=s.driveway || s.parking;
+    const angle=path ? path.angle : s.lean*.17, carY=s.driveway?.y ?? PLAYER_Y;
+    drawCar(c,playerSprite,s.x,carY,angle,"player",s.time,0,Boolean(path) || input.brake);
+    c.save();c.translate(s.x,carY);c.rotate(angle);
+    if (s.hull<s.maxHull) { R(c,"#704457",-6,-11,2,5); R(c,"#b9a79a",-5,-8,3,1); }
+    if (s.hull<=2) { R(c,"#584655",2,6,5,2); R(c,"#c6a59b",4,5,2,1); }
+    if (path) {
       R(c,"#516875",-3,-3,6,6);R(c,"#ccd3c7",-1,-8,2,7);
-      if (s.parking.progress<1 && Math.floor(s.parking.elapsed*3.5)%2===0) R(c,"#ffcf74",5,-12,3,2);
-      c.restore();
-    } else roofGun(c,s);
+      if (s.bumper) R(c,"#8ed7da",-6,-14,12,2);
+      if (path.progress<1 && Math.floor(path.elapsed*3.5)%2===0) R(c,"#ffcf74",5,-12,3,2);
+      if (s.mode==="departing" && path.progress<1) {
+        R(c,"#fff3ce",-5,12,2,2); R(c,"#fff3ce",3,12,2,2);
+      }
+    }
+    c.restore();
+    if (!path) roofGun(c,s);
   }
   for(const shot of s.shots) {
     c.strokeStyle="#ffa95c";c.lineWidth=2;c.beginPath();
