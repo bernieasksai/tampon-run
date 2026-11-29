@@ -1,6 +1,7 @@
 import { ROUTES } from "./campaign.js";
 import { clamp, hitTime } from "./geometry.js";
 import { Pharmacy } from "./pharmacy.js";
+import { BLOCK_CENTER, FORK_AT, REJOIN_AT, STREET_NAMES, createDetour, hazardPose, islandHalfWidth } from "./suburbs.js";
 export { clamp } from "./geometry.js";
 
 export const LEG = ROUTES[0].meters;
@@ -63,6 +64,7 @@ export class Run {
     this.maxHull = MAX_HULL + Number(parts.includes("armor"));
     Object.assign(this, {
       mode: "outbound", previous: null, shop: null, parking: null, driveway: null, leg: 0, dist: 0, speed: 15,
+      detour:null,
       x: 180, vx: 0, lean: 0, time: 0, points: 0, hull: this.maxHull, cash: 2000,
       pack: false, boughtFlow: null, heat: 0, blasted: 0, dodged: 0, bumps: 0,
       bounties: 0, bountyCash: 0, grannies: 0, wrecks: 0, offRoad: 0, settled: false,
@@ -123,7 +125,8 @@ export class Run {
       aimX: 0, aimY: -1, shotTimer: 0, muzzle: 0, ring: 0, cooldown: 0, drag: 0
     });
     this.points += 250;
-    this.notice("Pack secured · Head home", "buy");
+    if (this.night === 0) this.detour = createDetour();
+    this.notice(this.detour ? "Street blocked · Steer left or right" : "Pack secured · Head home", "buy");
     return true;
   }
   notice(text = "", sound = "", credit = 0) {
@@ -404,10 +407,46 @@ export class Run {
     // A nose-to-nose van impact rebounds along the road. Only a lateral shove is a curb takedown.
     if (a.kind === "gang") this.shove(a, 0, -27);
     else this.shove(a, (side || 1) * (hostile(a) ? 115 : 60), 26);
+    this.damageCar("Fender bender!");
+  }
+  damageCar(message) {
     this.hull--; this.invul = 1.8; this.drag = .62; this.shake = .26;
     this.burst(this.x, PLAYER_Y - 5, "#ffbe78", 13);
-    this.notice(this.hull === 1 ? "Last heart!" : "Fender bender!", "hit");
+    this.notice(this.hull === 1 ? "Last heart!" : message, "hit");
     if (this.hull <= 0) { this.mode = "lost"; this.speed = 0; this.notice("", "lose"); }
+  }
+  driveDetour(dt) {
+    const d = this.detour;
+    if (!d.street && this.dist >= FORK_AT) {
+      d.street = this.x < BLOCK_CENTER ? "maple" : "cedar";
+      this.notice(STREET_NAMES[d.street] + (d.street === "maple" ? " · Trash day" : " · Watch the driveways"), "dodge");
+    }
+    if (!d.street) return;
+    if (this.dist >= REJOIN_AT) {
+      d.cleared = true;
+      this.nextCar = this.dist+12; this.nextEnemy = this.dist+45; this.nextCrew = this.dist+31;
+      while (HAZARDS[this.crossIndex]?.at < this.dist) this.crossIndex++;
+      this.notice("Back on Harbor Row · Head home", "arrive");
+      return;
+    }
+    const island = islandHalfWidth(this.dist);
+    const barrier = island + Math.min(8,island);
+    this.x = d.street === "maple" ? Math.min(this.x,BLOCK_CENTER-barrier) : Math.max(this.x,BLOCK_CENTER+barrier);
+    for (const h of d.hazards) {
+      if (h.street !== d.street || this.dist < h.meters-45) continue;
+      h.age += dt;
+      if (h.hit || Math.abs(this.dist-h.meters)*4 > 19) continue;
+      const van = h.kind === "van";
+      if (Math.abs(hazardPose(h).x-this.x) > (van ? 22 : 13)) continue;
+      h.hit = true;
+      this.bumps++;
+      if (van) {
+        if (this.invul<=0) this.damageCar("Reversing van!");
+      } else {
+        this.drag = .9; this.points -= 20; this.shake = .12;
+        this.notice("Wheelie bin! −20", "oops");
+      }
+    }
   }
   updateActor(a, dt, roadSpeed) {
     if (a.dead) return;
@@ -495,12 +534,16 @@ export class Run {
     if (input.fire) this.fire();
     if (input.horn) this.blast();
     if (this.dist >= this.finishDistance) { this.reachStop(); return; }
-    if (this.dist >= this.nextCar && this.dist < this.finishDistance - 40) this.spawnCar();
-    if (this.dist >= this.nextEnemy && this.dist < this.finishDistance - 55) this.spawnEnemy();
-    if (this.dist >= this.nextCrew && this.dist < this.finishDistance - 49) this.spawnCrew();
-    const cross = HAZARDS[this.crossIndex];
-    if (cross && this.dist >= cross.at && this.dist < this.finishDistance - 35) {
-      this.spawnCivilian(cross); this.crossIndex++;
+    if (this.detour && !this.detour.cleared) {
+      this.driveDetour(dt);
+    } else {
+      if (this.dist >= this.nextCar && this.dist < this.finishDistance - 40) this.spawnCar();
+      if (this.dist >= this.nextEnemy && this.dist < this.finishDistance - 55) this.spawnEnemy();
+      if (this.dist >= this.nextCrew && this.dist < this.finishDistance - 49) this.spawnCrew();
+      const cross = HAZARDS[this.crossIndex];
+      if (cross && this.dist >= cross.at && this.dist < this.finishDistance - 35) {
+        this.spawnCivilian(cross); this.crossIndex++;
+      }
     }
     this.updateShots(dt);
     for (const stripe of this.stripes) stripe.y += roadSpeed * dt;

@@ -12,3 +12,7 @@ Each night starts with a call from Lucy, the driver’s Latina girlfriend. Ask w
 Choose **Enter pharmacy** and fight through Produce, Frozen Foods and Personal Care. Walk to the tampon shelf, choose the light-, medium- or heavy-flow box Lucy asked for, and carry it to checkout. Picking the wrong box lets you choose again. The 1:50 closing clock pauses while you read the shelf. Getting knocked out or missing the bell lets you retry from the sliding doors with your car and road cash intact.
 
 On a phone, move with the left stick, aim and fire the price gun with the right, and tap **Bash** to swing your shopping basket. On a keyboard, move with WASD or the arrow keys, hold the mouse button or IJKL to fire, and press Space to bash. A well-timed swing can swat a flying pill bottle or tomato.
+
+## Harbor Row detour
+
+On Night 1, protesters close the main street after checkout. Steer into the left fork for Maple Lane on trash day or take the right fork for Cedar Court and its busy driveways. Watch for a tipping bin lid or white reverse lights. Braking gives the hazard time to clear. Both streets rejoin Harbor Row for the rest of the drive home.

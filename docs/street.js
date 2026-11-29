@@ -1,5 +1,6 @@
 import { PLAYER_Y, PARK_X, DRIVEWAY_Y, ROAD, civilian, streetPan } from "./engine.js";
 import { FLOW_PACKS } from "./campaign.js";
+import { BLOCK_CENTER, BLOCK_START, BLOCK_END, FORK_AT, REJOIN_AT, hazardPose, islandHalfWidth } from "./suburbs.js";
 
 const TILE_W = 768, TILE_H = 186, SHIFT = (TILE_W - 320) / 2;
 const boardCache = new Map();
@@ -308,9 +309,20 @@ function makeBlock(index, night) {
 function cone(c,x,y) {
   R(c,"#1a202c",x-3,y+2,7,2);R(c,"#e4895a",x-2,y,5,2);R(c,"#ead2ab",x-1,y-2,3,2);R(c,"#e4895a",x,y-4,1,2);
 }
+let homeBlock;
 function stop(c,s) {
   const homeY = DRIVEWAY_Y + (s.leg ? s.dist-s.length : s.dist)*4;
-  if (homeY >= s.viewTop-92 && homeY <= s.viewBottom+95) homeFront(c,Math.round(homeY));
+  // The road normally rotates for the homeward leg. Frame Lucy's whole block
+  // in the same direction for the opening and closing driveway shots.
+  if (homeY+2*TILE_H>s.viewTop && homeY-2*TILE_H<s.viewBottom) {
+    if (!homeBlock) {
+      homeBlock=document.createElement("canvas");homeBlock.width=TILE_W;homeBlock.height=4*TILE_H;
+      const ctx=homeBlock.getContext("2d");
+      for(let row=0;row<4;row++)ctx.drawImage(makeBlock(4+row,0),0,row*TILE_H);
+      ctx.translate(SHIFT,2*TILE_H);homeFront(ctx,0);
+    }
+    c.drawImage(homeBlock,-SHIFT,Math.round(homeY)-2*TILE_H);
+  }
   const y=PLAYER_Y-(s.length-s.dist)*4;
   if(y<s.viewTop-70||y>s.viewBottom+65)return;
   if(s.leg===0) pharmacyFront(c,Math.round(y));
@@ -349,6 +361,112 @@ function homeFront(c,y) {
   R(c,"#c1b39c",271,y+20,2,8); R(c,"#24333c",267,y+17,10,5);
   R(c,"#7bb4ae",267,y+16,9,4); R(c,"#ed816f",274,y+14,2,4);
   tree(c,296,y+52,1); tree(c,389,y-40); tree(c,383,y+49,1);
+}
+
+let suburbBlock;
+function makeSuburbBlock() {
+  if (suburbBlock) return suburbBlock;
+  const img=document.createElement("canvas");
+  img.width=TILE_W; img.height=(BLOCK_END-BLOCK_START)*4;
+  const c=img.getContext("2d"), height=img.height, yAt=m=>(BLOCK_END-m)*4;
+  c.translate(SHIFT,0);
+  R(c,"#334a43",-SHIFT,0,TILE_W,height);
+  const rand=seeded(7307), tiles=["#725767","#586779","#796353"];
+  for(let y=-25,i=0;y<height;y+=103,i++){
+    for(const side of [-1,1]){
+      const x=side<0?-36:287, xx=side<0?13:263;
+      R(c,"#40574a",side<0?-129:271,y,155,92);
+      R(c,"#7e847c",xx,y+49,44,21);
+      for(let k=0;k<3;k++)R(c,"#626d6a",xx+k*17,y+50,1,18);
+      cottage(c,x,y,tiles[(i+(side>0?1:0))%3]);
+      cottage(c,x+side*94,y+13,tiles[(i+2)%3]);
+      tree(c,side<0?24:284,y+79,i%2);
+      R(c,"#a8a38a",side<0?-87:280,y+92,126,2);
+      for(let f=0;f<126;f+=11)R(c,"#cfbea3",(side<0?-87:280)+f,y+89,2,6);
+    }
+  }
+  R(c,"#373d49",ROAD.left,0,ROAD.right-ROAD.left,height);
+  for(let n=0;n<1350;n++)R(c,n%5?"#3c424d":"#484c54",58+rand()*204,rand()*height,1+rand()*2,1);
+  for(const x of [ROAD.left,ROAD.right]){
+    R(c,"#858b88",x-1,0,3,height);
+    R(c,"#687473",x===ROAD.left?x-7:x+2,0,5,height);
+    for(let y=0;y<height;y+=19)R(c,"#4d5c61",x===ROAD.left?x-7:x+2,y,5,1);
+  }
+  for(let y=0;y<height;y++){
+    const m=BLOCK_END-y/4, half=Math.round(islandHalfWidth(m));
+    if(half>0){
+      R(c,"#99a294",BLOCK_CENTER-half,y,half*2,1);
+      if(half>3){
+        const closedRoad=m<FORK_AT+37;
+        R(c,closedRoad?"#474954":"#41574b",BLOCK_CENTER-half+2,y,half*2-4,1);
+        if(closedRoad && y%19<10)R(c,"#b6a474",159,y,2,1);
+      }
+    }else if(y%21<12){
+      R(c,"#c2a974",159,y,2,1);
+    }
+    if(y%26<10){
+      const centerLeft=(ROAD.left+BLOCK_CENTER-half)/2;
+      R(c,"#9d9e90",centerLeft,y,2,1);
+      R(c,"#9d9e90",320-centerLeft,y,2,1);
+    }
+  }
+  for(const [i,m] of [94,123,152,181].entries()){
+    const y=yAt(m);
+    if(i===1 || i===3){
+      c.save();c.translate(135,y-13);c.scale(.76,.76);cottage(c,0,0,tiles[i%3]);c.restore();
+    }else{
+      tree(c,146,y);tree(c,168,y+20,1);R(c,"#a6a18b",135,y-14,49,2);
+    }
+    lamp(c,127,y+28,1);
+  }
+  // The protest occupies the closed center, behind the striped barricade.
+  const stopY=yAt(FORK_AT+22);
+  for(let i=0;i<8;i++){
+    const x=138+(i%4)*13+(i>3?3:0), y=stopY-9-Math.floor(i/4)*15;
+    R(c,"#212934",x-3,y+2,8,3); R(c,i%2?"#ce8389":"#76a99c",x-3,y-3,6,7);
+    R(c,"#d9ad90",x-2,y-7,4,4); R(c,"#4c4146",x-2,y-8,4,2);
+    R(c,"#b1a290",x+3,y-12,1,12); R(c,i%3?"#e8d5b0":"#e5a095",x-1,y-17,11,7);
+    R(c,"#655567",x+1,y-15,7,1);R(c,"#655567",x+2,y-13,4,1);
+  }
+  R(c,"#eac991",133,stopY,54,5);
+  for(let x=135;x<184;x+=9)poly(c,"#b96756",[[x,stopY],[x+5,stopY],[x+2,stopY+5],[x-3,stopY+5]]);
+  for(const x of [135,181]){R(c,"#394353",x,stopY+5,3,4);cone(c,x,stopY+9);}
+  neon(c,139,stopY+10,"DETOUR","#ffcc83");
+  for(const [x,dir] of [[108,-1],[212,1]]){
+    const y=yAt(FORK_AT-4);
+    c.save();c.translate(x,y);c.scale(dir,1);
+    poly(c,"#f1ce87",[[-7,6],[1,-2],[-3,-5],[9,-8],[7,4],[4,1],[-3,9]]);c.restore();
+  }
+  neon(c,72,yAt(FORK_AT+7),"MAPLE","#a6dcb7");neon(c,214,yAt(FORK_AT+7),"CEDAR","#f1c097");
+  neon(c,140,yAt(REJOIN_AT-12),"HOME","#e8ce99");
+  suburbBlock=img;
+  return img;
+}
+const suburbanVan=sprite(vanRows,{...coupePalette,r:"#728a92",h:"#9cb4b5",L:"#c0cfbe",d:"#435c6e",t:"#79919b",B:"#354d60"});
+function drawSuburbs(c,s) {
+  const top=PLAYER_Y+(s.dist-BLOCK_END)*4, bottom=PLAYER_Y+(s.dist-BLOCK_START)*4;
+  if (bottom<s.viewTop || top>s.viewBottom) return;
+  c.drawImage(makeSuburbBlock(),-SHIFT,Math.round(top));
+  for(const h of s.detour.hazards){
+    const y=PLAYER_Y+(s.dist-h.meters)*4;
+    if (y<s.viewTop-23 || y>s.viewBottom+23) continue;
+    const {x,direction,travel}=hazardPose(h);
+    if(h.kind==="van"){
+      const angle=-direction*Math.PI/2;
+      drawCar(c,suburbanVan,x,y,angle,"traffic",s.time,0,h.age>1.7 && h.age<3.65);
+      if(h.age>0 && h.age<3.8){
+        c.save();c.translate(Math.round(x),Math.round(y));c.rotate(angle);
+        for(const dx of [-6,4])R(c,"#fff6d4",dx,10,3,3);
+        c.restore();
+      }
+    }else{
+      c.save();c.translate(Math.round(x),Math.round(y));
+      const wobble=h.hit ? .65 : h.age>0 && travel<89 ? Math.sin(h.age*15)*.12 : 0;
+      c.rotate(wobble*direction);R(c,"#202e36",-4,3,10,5);R(c,"#708e79",-5,-4,10,10);
+      R(c,"#466858",-3,-3,6,8);R(c,"#8fab88",-6,-6-(h.age>0 && h.age<.6?2:0),12,3);
+      R(c,"#bec9a9",-2,-1,4,2);R(c,"#1d2931",-5,5,3,3);R(c,"#1d2931",2,5,3,3);c.restore();
+    }
+  }
 }
 function pharmacyFront(c,y) {
   // The curb bay and the door share the same world anchor as the end of the parking path.
@@ -514,6 +632,7 @@ export function renderStreet(canvas,s,input,reducedMotion) {
     c.drawImage(makeBlock(base+1-i,s.night),-SHIFT,firstY+i*TILE_H);
   }
   c.restore();
+  if(s.detour)drawSuburbs(c,s);
   for(const mark of s.stripes)crosswalk(c,Math.round(mark.y));
   stop(c,s);
   for(const a of s.actors)drawActor(c,a,s);

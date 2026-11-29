@@ -1,4 +1,5 @@
 import { seeded } from "./street.js";
+import { REJOIN_AT, islandHalfWidth } from "./suburbs.js";
 const shapes = {
   basket:["....#..#....","...#....#...","..#......#..","############",".##########.",".#.#.##.#.#.","..#.####.#..","..########.."],
   wheel:["...######...","..##....##..",".##......##.","##........##","##.######.##","#####..#####","##..####..##",".##..##..##.",".##..##..##.","..##.##.##..","...######..."],
@@ -89,6 +90,23 @@ function chartBackground(w,h,night) {
   return {img,pts,len,night,total:len.reduce((a,b)=>a+b,0)};
 }
 let base;
+export function drawDetourMap(canvas,detour,distance) {
+  const c=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
+  const pos=(m,side)=>[w*(.5+side*.31*islandHalfWidth(m)/35),h*(.86-.72*m/REJOIN_AT)];
+  c.fillStyle="#283c3b";c.fillRect(0,0,w,h);
+  for(const [side,name] of [[-1,"maple"],[1,"cedar"]]){
+    c.beginPath();
+    for(let m=0;m<=REJOIN_AT;m+=2){
+      const [x,y]=pos(m,side);if(m)c.lineTo(x,y);else c.moveTo(x,y);
+    }
+    c.lineWidth=detour.street===name?3:2;
+    c.strokeStyle=detour.street && detour.street!==name?"#556965":side<0?"#a0d7b2":"#e9b68a";c.stroke();
+  }
+  c.fillStyle="#e6c899";c.fillRect(w*.5-4,h*.14-3,8,5);
+  c.fillStyle="#83dbca";c.fillRect(w*.5-2,h*.86-5,4,10);c.fillRect(w*.5-5,h*.86-2,10,4);
+  const [x,y]=pos(Math.min(distance,REJOIN_AT),detour.street==="maple"?-1:1);
+  c.fillStyle="#242a36";c.fillRect(x-4,y-4,8,8);c.fillStyle="#ff958e";c.fillRect(x-2,y-2,4,4);
+}
 export function drawMap(canvas,progress,active,night=0) {
   const w=canvas.width,h=canvas.height;if(!w || !h)return;
   if(!base || base.img.width!==w || base.img.height!==h || base.night!==night)base=chartBackground(w,h,night);
