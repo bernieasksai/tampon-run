@@ -1,5 +1,5 @@
 import { seeded } from "./street.js";
-import { REJOIN_AT, islandHalfWidth } from "./suburbs.js";
+import { BLOCK_CENTER, TURN_END, REJOIN_AT, islandHalfWidth, turnPose } from "./suburbs.js";
 const shapes = {
   basket:["....#..#....","...#....#...","..#......#..","############",".##########.",".#.#.##.#.#.","..#.####.#..","..########.."],
   wheel:["...######...","..##....##..",".##......##.","##........##","##.######.##","#####..#####","##..####..##",".##..##..##.",".##..##..##.","..##.##.##..","...######..."],
@@ -90,22 +90,42 @@ function chartBackground(w,h,night) {
   return {img,pts,len,night,total:len.reduce((a,b)=>a+b,0)};
 }
 let base;
-export function drawDetourMap(canvas,detour,distance) {
+export function drawDetourMap(canvas,detour,distance,reducedMotion) {
   const c=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
-  const pos=(m,side)=>[w*(.5+side*.31*islandHalfWidth(m)/35),h*(.86-.72*m/REJOIN_AT)];
-  c.fillStyle="#283c3b";c.fillRect(0,0,w,h);
-  for(const [side,name] of [[-1,"maple"],[1,"cedar"]]){
-    c.beginPath();
-    for(let m=0;m<=REJOIN_AT;m+=2){
-      const [x,y]=pos(m,side);if(m)c.lineTo(x,y);else c.moveTo(x,y);
+  const camera=turnPose(distance,reducedMotion).camera, cs=Math.cos(camera), sn=Math.sin(camera);
+  const project=(x,y)=>[w*(.50+.45*(cs*x-sn*y)),h*(.50+.44*(sn*x+cs*y))];
+  function position(m,side=0) {
+    if(m<=TURN_END) {
+      const p=turnPose(m);
+      return project((p.x-BLOCK_CENTER)*.0055,.26+p.y*.0036);
     }
-    c.lineWidth=detour.street===name?3:2;
-    c.strokeStyle=detour.street && detour.street!==name?"#556965":side<0?"#a0d7b2":"#e9b68a";c.stroke();
+    return project(side*.76*islandHalfWidth(m)/35,.26-1.11*(m-TURN_END)/(REJOIN_AT-TURN_END));
   }
-  c.fillStyle="#e6c899";c.fillRect(w*.5-4,h*.14-3,8,5);
-  c.fillStyle="#83dbca";c.fillRect(w*.5-2,h*.86-5,4,10);c.fillRect(w*.5-5,h*.86-2,10,4);
-  const [x,y]=pos(Math.min(distance,REJOIN_AT),detour.street==="maple"?-1:1);
+  function trace(points,color,width) {
+    c.beginPath();c.moveTo(...points[0]);
+    for(const p of points.slice(1))c.lineTo(...p);
+    c.strokeStyle=color;c.lineWidth=width;c.stroke();
+  }
+  c.fillStyle="#283c3b";c.fillRect(0,0,w,h);
+  const start=position(0), mainY=.26+turnPose(0).y*.0036;
+  const closed=project(-.30,mainY);
+  trace([start,closed],"#84918b",3);
+  trace([project(-.30,mainY-.09),project(-.30,mainY+.09)],"#ff987f",3);
+  const corner=[];
+  for(let m=0;m<=TURN_END;m+=2)corner.push(position(m));
+  trace(corner,"#f5d08c",3);
+  for(const [side,name] of [[-1,"maple"],[1,"cedar"]]){
+    const points=[];
+    for(let m=TURN_END;m<=REJOIN_AT;m+=2)points.push(position(m,side));
+    const color=detour.street && detour.street!==name?"#556965":side<0?"#a0d7b2":"#e9b68a";
+    trace(points,color,detour.street===name?3:2);
+  }
+  const [hx,hy]=position(REJOIN_AT);
+  c.fillStyle="#e6c899";c.fillRect(hx-4,hy-3,8,5);
+  c.fillStyle="#83dbca";c.fillRect(start[0]-2,start[1]-5,4,10);c.fillRect(start[0]-5,start[1]-2,10,4);
+  const [x,y]=position(Math.min(distance,REJOIN_AT),detour.street==="maple"?-1:1);
   c.fillStyle="#242a36";c.fillRect(x-4,y-4,8,8);c.fillStyle="#ff958e";c.fillRect(x-2,y-2,4,4);
+  return camera-Math.PI/2;
 }
 export function drawMap(canvas,progress,active,night=0) {
   const w=canvas.width,h=canvas.height;if(!w || !h)return;

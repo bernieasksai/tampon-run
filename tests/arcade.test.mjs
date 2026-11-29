@@ -133,7 +133,7 @@ test("both sidewalks have visible lookouts outside bumper reach that can be shot
   for (const leg of [0, 1]) {
     for (const side of [-1, 1]) {
       const g = emptyRoad();
-      if (leg) { reachRegister(g); g.buy(); }
+      if (leg) { reachRegister(g); g.buy(); g.tick(6); assert.equal(g.mode,"return"); }
       for (let i = 0; i < 5; i++) g.spawnCrew();
       const target = g.actors.find(a => a.sidewalk && Math.sign(a.homeX - 160) === side);
       assert.ok(target);

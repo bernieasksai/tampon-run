@@ -15,4 +15,4 @@ On a phone, move with the left stick, aim and fire the price gun with the right,
 
 ## Harbor Row detour
 
-On Night 1, protesters close the main street after checkout. Steer into the left fork for Maple Lane on trash day or take the right fork for Cedar Court and its busy driveways. Watch for a tipping bin lid or white reverse lights. Braking gives the hazard time to clear. Both streets rejoin Harbor Row for the rest of the drive home.
+On Night 1, a crowd blocks Main Street outside the pharmacy. After checkout the coupe signals and turns right automatically. The camera swings behind the car. When “Your wheel” appears, steer left at the neighborhood fork for Maple Lane on trash day or right for Cedar Court and its busy driveways. Watch for a tipping bin lid or white reverse lights. Braking gives the hazard time to clear. Both streets rejoin Harbor Row for the rest of the drive home.

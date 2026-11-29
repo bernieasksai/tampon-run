@@ -1,6 +1,6 @@
 import { PLAYER_Y, PARK_X, DRIVEWAY_Y, ROAD, civilian, streetPan } from "./engine.js";
 import { FLOW_PACKS } from "./campaign.js";
-import { BLOCK_CENTER, BLOCK_START, BLOCK_END, FORK_AT, REJOIN_AT, hazardPose, islandHalfWidth } from "./suburbs.js";
+import { BLOCK_CENTER, TURN_RADIUS, EXIT_STRAIGHT, TURN_END, BLOCK_END, FORK_AT, REJOIN_AT, hazardPose, islandHalfWidth, turnPose } from "./suburbs.js";
 
 const TILE_W = 768, TILE_H = 186, SHIFT = (TILE_W - 320) / 2;
 const boardCache = new Map();
@@ -155,6 +155,7 @@ function lamp(c,x,y,dir) {
   R(c,"#aab2a0",dir>0?x:x-4,y,5,1);R(c,"#ffe3a1",x+dir*4-1,y-1,3,2);
 }
 const signLetters = {
+  " ":[0,0,0,0,0],
   A:[2,5,7,5,5],B:[6,5,6,5,6],C:[3,4,4,4,3],D:[6,5,5,5,6],E:[7,4,6,4,7],
   F:[7,4,6,4,4],H:[5,5,7,5,5],I:[7,2,2,2,7],K:[5,6,4,6,5],L:[4,4,4,4,7],M:[5,7,7,5,5],
   N:[5,7,7,7,5],O:[2,5,5,5,2],P:[6,5,6,4,4],R:[6,5,6,5,5],S:[3,4,2,1,6],
@@ -363,11 +364,101 @@ function homeFront(c,y) {
   tree(c,296,y+52,1); tree(c,389,y-40); tree(c,383,y+49,1);
 }
 
+// These landmarks use Main Street's original, north-up axes. The side street runs east.
+const MAIN_LANE = 232, BARRICADE_Y = -79;
+const junctionLeft = -SHIFT-160;
+let junctionBlock;
+function makeJunction() {
+  if (junctionBlock) return junctionBlock;
+  const img=document.createElement("canvas");
+  img.width=TILE_W+320; img.height=720;
+  const c=img.getContext("2d");
+  c.translate(-junctionLeft+BLOCK_CENTER+TURN_RADIUS, EXIT_STRAIGHT+TURN_RADIUS);
+  c.rotate(-Math.PI/2);
+  for(let row=-4;row<=4;row++) {
+    const block=makeBlock([4,6,7,9][(row+4)%4],0);
+    for(let col=-1;col<=1;col++) c.drawImage(block,col*TILE_W-SHIFT-MAIN_LANE,row*TILE_H);
+  }
+  const edge=ROAD.right-MAIN_LANE;
+  const far=[[edge-2,-100],[66,-106],[107,-143],[128,-150],[200,-150]];
+  const near=[[edge-2,5],[67,12],[108,48],[128,54],[200,54]];
+  poly(c,"#77847f",[...far.map(([x,y])=>[x,y-5]),...near.map(([x,y])=>[x,y+5]).reverse()]);
+  poly(c,"#373d49",[...far,...near.slice().reverse()]);
+  const r=seeded(410);
+  for(let i=0;i<185;i++)R(c,"#404651",edge+r()*110,-89+r()*92,1+r()*2,1);
+  for(let x=edge+9;x<145;x+=19)R(c,"#c2a974",x,-TURN_RADIUS,9,2);
+  // Reuse the storefront and curb bay from the outbound parking scene.
+  c.save();c.translate(-MAIN_LANE,0);pharmacyFront(c,63);c.restore();
+  for(let x=ROAD.left-MAIN_LANE+5;x<edge-3;x+=14)R(c,"#9eaa9e",x,9,8,4);
+  poly(c,"#ebc783",[[-5,-11],[-5,-42],[17,-42],[17,-50],[31,-39],[17,-27],[17,-35],[2,-35],[2,-11]]);
+  neon(c,42,16,"DETOUR","#ffce78");
+  poly(c,"#ffca74",[[75,21],[81,21],[81,17],[88,23],[81,29],[81,25],[75,25]]);
+
+  const left=ROAD.left-MAIN_LANE;
+  R(c,"#242a34",left-3,BARRICADE_Y+2,edge-left+7,8);
+  for(let x=left;x<edge;x+=34){
+    R(c,"#d5c4a0",x,BARRICADE_Y,32,6);
+    for(let dx=4;dx<32;dx+=11)poly(c,"#dc765b",[[x+dx,BARRICADE_Y],[x+dx+6,BARRICADE_Y],[x+dx+2,BARRICADE_Y+6],[x+dx-4,BARRICADE_Y+6]]);
+    for(const dx of [2,26])R(c,"#7b7770",x+dx,BARRICADE_Y+6,3,5);
+  }
+  for(const x of [left+3,-122,-28,edge-4])cone(c,x,BARRICADE_Y+13);
+  c.save();c.translate(-116,BARRICADE_Y+4);c.scale(1.5,1.5);
+  neon(c,0,0,"MAIN ST CLOSED","#ffdf95");c.restore();
+  lamp(c,edge+6,-108,-1);
+  junctionBlock=img;
+  return img;
+}
+
+const crowdFrames=[];
+function crowdFrame(beat) {
+  if (crowdFrames[beat]) return crowdFrames[beat];
+  const img=document.createElement("canvas");
+  img.width=219; img.height=82;
+  const c=img.getContext("2d"), rand=seeded(733);
+  const coats=["#dc7a79","#76a5b6","#ce9962","#9b86ad","#79a88c","#c88b9c"];
+  const skin=["#e6b899","#ad785c","#c99177","#8e644e"];
+  for(let row=0;row<5;row++)for(let col=0;col<15;col++){
+    const x=4+col*14+(row%2)*4+Math.floor(rand()*6),y=19+row*14+Math.floor(rand()*5);
+    const coat=coats[Math.floor(rand()*coats.length)], face=skin[Math.floor(rand()*skin.length)];
+    const bob=(row+col+beat)%3===0?1:0;
+    R(c,"#222c37",x-4,y+2,10,4);R(c,"#38404b",x-3,y,2,5);R(c,"#38404b",x+1,y,2,5);
+    R(c,"#30313b",x-5,y-7+bob,10,9);R(c,coat,x-4,y-6+bob,8,7);
+    R(c,face,x-2,y-11+bob,5,5);R(c,"#55424a",x-2,y-12+bob,5,2);
+    if((row*2+col)%3===0)continue;
+    const lift=(row+col+beat)%3, side=col%2?5:-5;
+    const sy=y-20-lift;
+    R(c,"#ad936f",x+side,y-16-lift,1,13+lift);R(c,face,x+side-1,y-5,3,2);
+    const signWidth=col%5===row ? 17 : 12, signX=x+side-(signWidth>>1);
+    R(c,"#554957",signX-1,sy,signWidth+2,8);
+    R(c,["#e7cea9","#acd8ce","#e6a6a4"][(col+row)%3],signX,sy,signWidth,7);
+    if((col+row)%4===0){
+      R(c,"#9c4d5e",x+side-3,sy+2,2,2);R(c,"#9c4d5e",x+side+1,sy+2,2,2);
+      R(c,"#9c4d5e",x+side-2,sy+3,4,2);R(c,"#9c4d5e",x+side-1,sy+5,2,1);
+    }else{
+      R(c,"#665263",signX+2,sy+2,signWidth-4,1);R(c,"#665263",signX+3,sy+4,signWidth-7,1);
+    }
+  }
+  crowdFrames[beat]=img;
+  return img;
+}
+
+function drawJunction(c,s,originY,reducedMotion) {
+  c.drawImage(makeJunction(),junctionLeft,Math.round(originY));
+  c.save();c.translate(BLOCK_CENTER+TURN_RADIUS,Math.round(originY)+EXIT_STRAIGHT+TURN_RADIUS);
+  c.rotate(-Math.PI/2);
+  const beat=reducedMotion ? 0 : Math.floor(s.time*3)%3;
+  c.drawImage(crowdFrame(beat),ROAD.left-MAIN_LANE-6,BARRICADE_Y-84);
+  for(const x of [ROAD.left-MAIN_LANE+2,-106,-36,ROAD.right-MAIN_LANE-4]){
+    R(c,"#453c38",x-3,BARRICADE_Y-5,7,5);R(c,beat===1?"#c57f49":"#ffe597",x-2,BARRICADE_Y-5,5,3);
+  }
+  c.restore();
+}
+
 let suburbBlock;
 function makeSuburbBlock() {
   if (suburbBlock) return suburbBlock;
   const img=document.createElement("canvas");
-  img.width=TILE_W; img.height=(BLOCK_END-BLOCK_START)*4;
+  img.width=TILE_W; img.height=(BLOCK_END-TURN_END)*4;
   const c=img.getContext("2d"), height=img.height, yAt=m=>(BLOCK_END-m)*4;
   c.translate(SHIFT,0);
   R(c,"#334a43",-SHIFT,0,TILE_W,height);
@@ -397,9 +488,7 @@ function makeSuburbBlock() {
     if(half>0){
       R(c,"#99a294",BLOCK_CENTER-half,y,half*2,1);
       if(half>3){
-        const closedRoad=m<FORK_AT+37;
-        R(c,closedRoad?"#474954":"#41574b",BLOCK_CENTER-half+2,y,half*2-4,1);
-        if(closedRoad && y%19<10)R(c,"#b6a474",159,y,2,1);
+        R(c,"#41574b",BLOCK_CENTER-half+2,y,half*2-4,1);
       }
     }else if(y%21<12){
       R(c,"#c2a974",159,y,2,1);
@@ -410,8 +499,8 @@ function makeSuburbBlock() {
       R(c,"#9d9e90",320-centerLeft,y,2,1);
     }
   }
-  for(const [i,m] of [94,123,152,181].entries()){
-    const y=yAt(m);
+  for(const [i,offset] of [50,79,108,137].entries()){
+    const y=yAt(FORK_AT+offset);
     if(i===1 || i===3){
       c.save();c.translate(135,y-13);c.scale(.76,.76);cottage(c,0,0,tiles[i%3]);c.restore();
     }else{
@@ -419,19 +508,7 @@ function makeSuburbBlock() {
     }
     lamp(c,127,y+28,1);
   }
-  // The protest occupies the closed center, behind the striped barricade.
-  const stopY=yAt(FORK_AT+22);
-  for(let i=0;i<8;i++){
-    const x=138+(i%4)*13+(i>3?3:0), y=stopY-9-Math.floor(i/4)*15;
-    R(c,"#212934",x-3,y+2,8,3); R(c,i%2?"#ce8389":"#76a99c",x-3,y-3,6,7);
-    R(c,"#d9ad90",x-2,y-7,4,4); R(c,"#4c4146",x-2,y-8,4,2);
-    R(c,"#b1a290",x+3,y-12,1,12); R(c,i%3?"#e8d5b0":"#e5a095",x-1,y-17,11,7);
-    R(c,"#655567",x+1,y-15,7,1);R(c,"#655567",x+2,y-13,4,1);
-  }
-  R(c,"#eac991",133,stopY,54,5);
-  for(let x=135;x<184;x+=9)poly(c,"#b96756",[[x,stopY],[x+5,stopY],[x+2,stopY+5],[x-3,stopY+5]]);
-  for(const x of [135,181]){R(c,"#394353",x,stopY+5,3,4);cone(c,x,stopY+9);}
-  neon(c,139,stopY+10,"DETOUR","#ffcc83");
+  tree(c,155,yAt(FORK_AT+20));tree(c,171,yAt(FORK_AT+27),1);
   for(const [x,dir] of [[108,-1],[212,1]]){
     const y=yAt(FORK_AT-4);
     c.save();c.translate(x,y);c.scale(dir,1);
@@ -443,10 +520,12 @@ function makeSuburbBlock() {
   return img;
 }
 const suburbanVan=sprite(vanRows,{...coupePalette,r:"#728a92",h:"#9cb4b5",L:"#c0cfbe",d:"#435c6e",t:"#79919b",B:"#354d60"});
-function drawSuburbs(c,s) {
-  const top=PLAYER_Y+(s.dist-BLOCK_END)*4, bottom=PLAYER_Y+(s.dist-BLOCK_START)*4;
-  if (bottom<s.viewTop || top>s.viewBottom) return;
+function drawSuburbs(c,s,turn,originY,reducedMotion) {
+  if (turn || originY<s.viewBottom) drawJunction(c,s,originY,reducedMotion);
+  const top=PLAYER_Y+(s.dist-BLOCK_END)*4;
+  if (!turn && (originY<s.viewTop || top>s.viewBottom)) return;
   c.drawImage(makeSuburbBlock(),-SHIFT,Math.round(top));
+  if (turn) return;
   for(const h of s.detour.hazards){
     const y=PLAYER_Y+(s.dist-h.meters)*4;
     if (y<s.viewTop-23 || y>s.viewBottom+23) continue;
@@ -622,6 +701,14 @@ export function renderStreet(canvas,s,input,reducedMotion) {
   const dx=!reducedMotion && s.shake>0 ? Math.round(Math.sin(s.time*91)*s.shake*9) : 0;
   const curbPan=streetPan(s,w);
   c.translate(Math.round(w/2-160+dx-curbPan),-s.viewTop);
+  const turn=s.detour && s.dist<TURN_END ? turnPose(s.dist,reducedMotion) : null;
+  const originY=PLAYER_Y+(s.dist-TURN_END)*4;
+  if(turn) {
+    const northUp=turn.camera/(Math.PI/2);
+    c.translate(BLOCK_CENTER+12*northUp,PLAYER_Y+19*northUp);
+    c.rotate(turn.camera);
+    c.translate(-turn.x,-(originY+turn.y));
+  }
   const offset=88+(s.leg ? s.length-s.dist : s.dist)*4;
   const base=Math.floor(offset/TILE_H), firstY=Math.floor(offset%TILE_H)-TILE_H;
   const top=s.leg ? PLAYER_Y*2-s.viewBottom : s.viewTop;
@@ -632,27 +719,31 @@ export function renderStreet(canvas,s,input,reducedMotion) {
     c.drawImage(makeBlock(base+1-i,s.night),-SHIFT,firstY+i*TILE_H);
   }
   c.restore();
-  if(s.detour)drawSuburbs(c,s);
+  if(s.detour)drawSuburbs(c,s,turn,originY,reducedMotion);
   for(const mark of s.stripes)crosswalk(c,Math.round(mark.y));
   stop(c,s);
   for(const a of s.actors)drawActor(c,a,s);
   if(!(s.invul>0 && s.hull<s.maxHull && Math.floor(s.invul*8)%2===0)){
     const path=s.driveway || s.parking;
-    const angle=path ? path.angle : s.lean*.17, carY=s.driveway?.y ?? PLAYER_Y;
-    drawCar(c,playerSprite,s.x,carY,angle,"player",s.time,0,Boolean(path) || input.brake);
+    const angle=turn?.angle ?? path?.angle ?? s.lean*.17;
+    const carY=turn ? originY+turn.y : s.driveway?.y ?? PLAYER_Y;
+    drawCar(c,playerSprite,s.x,carY,angle,"player",s.time,0,turn ? s.speed<5 : Boolean(path) || input.brake);
     c.save();c.translate(s.x,carY);c.rotate(angle);
     if (s.hull<s.maxHull) { R(c,"#704457",-6,-11,2,5); R(c,"#b9a79a",-5,-8,3,1); }
     if (s.hull<=2) { R(c,"#584655",2,6,5,2); R(c,"#c6a59b",4,5,2,1); }
-    if (path) {
+    if (path || turn) {
       R(c,"#516875",-3,-3,6,6);R(c,"#ccd3c7",-1,-8,2,7);
       if (s.bumper) R(c,"#8ed7da",-6,-14,12,2);
-      if (path.progress<1 && Math.floor(path.elapsed*3.5)%2===0) R(c,"#ffcf74",5,-12,3,2);
+      if ((turn || path.progress<1) && Math.floor((turn ? s.detour.turnTime : path.elapsed)*3.5)%2===0) {
+        R(c,"#ffcf74",5,-12,3,2);
+        if(turn)R(c,"#ffcf74",4,12,3,2);
+      }
       if (s.mode==="departing" && path.progress<1) {
         R(c,"#fff3ce",-5,12,2,2); R(c,"#fff3ce",3,12,2,2);
       }
     }
     c.restore();
-    if (!path) roofGun(c,s);
+    if (!path && !turn) roofGun(c,s);
   }
   for(const shot of s.shots) {
     c.strokeStyle="#ffa95c";c.lineWidth=2;c.beginPath();

@@ -39,7 +39,7 @@ export class Sound {
   }
   setScene(mode, night) {
     if (mode === "parking" || mode === "departing") mode = "outbound";
-    if (mode === "arriving") mode = "return";
+    if (mode === "arriving" || mode === "detourTurn") mode = "return";
     if (mode === "shelf") mode = "pharmacy";
     if (mode === this.mode && night === this.night) return;
     if (!hasScore(mode)) this.score?.pause();

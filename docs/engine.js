@@ -1,7 +1,7 @@
 import { ROUTES } from "./campaign.js";
 import { clamp, hitTime } from "./geometry.js";
 import { Pharmacy } from "./pharmacy.js";
-import { BLOCK_CENTER, FORK_AT, REJOIN_AT, STREET_NAMES, createDetour, hazardPose, islandHalfWidth } from "./suburbs.js";
+import { BLOCK_CENTER, TURN_END, FORK_AT, REJOIN_AT, STREET_NAMES, createDetour, hazardPose, islandHalfWidth, turnPose } from "./suburbs.js";
 export { clamp } from "./geometry.js";
 
 export const LEG = ROUTES[0].meters;
@@ -24,7 +24,7 @@ const HAZARDS = [
 const HORN_RANGE = 77;
 export const driving = mode => mode === "outbound" || mode === "return";
 export const controllable = mode => driving(mode) || mode === "pharmacy";
-export const autoDriving = mode => mode === "parking" || mode === "departing" || mode === "arriving";
+export const autoDriving = mode => mode === "parking" || mode === "departing" || mode === "arriving" || mode === "detourTurn";
 export const playing = mode => controllable(mode) || autoDriving(mode);
 export const hostile = a => a.kind === "cop" || a.kind === "gang";
 export const civilian = a => a.kind === "grandma" || a.kind === "cat" || a.kind === "dog";
@@ -125,8 +125,13 @@ export class Run {
       aimX: 0, aimY: -1, shotTimer: 0, muzzle: 0, ring: 0, cooldown: 0, drag: 0
     });
     this.points += 250;
-    if (this.night === 0) this.detour = createDetour();
-    this.notice(this.detour ? "Street blocked · Steer left or right" : "Pack secured · Head home", "buy");
+    if (this.night === 0) {
+      this.detour = createDetour();
+      this.mode = "detourTurn";
+      this.x = turnPose(0).x;
+      this.speed = this.invul = this.shake = 0;
+    }
+    this.notice(this.detour ? "Main Street closed · Turning right" : "Pack secured · Head home", "buy");
     return true;
   }
   notice(text = "", sound = "", credit = 0) {
@@ -415,6 +420,18 @@ export class Run {
     this.notice(this.hull === 1 ? "Last heart!" : message, "hit");
     if (this.hull <= 0) { this.mode = "lost"; this.speed = 0; this.notice("", "lose"); }
   }
+  turnOffMain(dt) {
+    this.detour.turnTime += dt;
+    // Pause at the pharmacy, then accelerate smoothly to neighborhood speed.
+    const moving = Math.max(0,this.detour.turnTime - .45);
+    const ramp = Math.min(moving,.75);
+    this.speed = 16 * ramp / .75;
+    this.dist = Math.min(TURN_END,.5 * this.speed * ramp + 16 * (moving - ramp));
+    this.x = turnPose(this.dist).x;
+    if (this.dist < TURN_END) return;
+    this.mode = "return";
+    this.notice("Your wheel · Maple left or Cedar right");
+  }
   driveDetour(dt) {
     const d = this.detour;
     if (!d.street && this.dist >= FORK_AT) {
@@ -500,6 +517,7 @@ export class Run {
     }
   }
   tick(dt, input = {}) {
+    if (this.mode === "detourTurn") { this.time += dt; this.turnOffMain(dt); return; }
     if (this.mode === "departing" || this.mode === "arriving") {
       this.time += dt; this.driveHomePath(dt); return;
     }

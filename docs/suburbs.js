@@ -1,9 +1,27 @@
 import { clamp } from "./geometry.js";
 
-// Meters along the existing homeward leg. Both streets meet the same intersection.
-export const BLOCK_START = 12, FORK_AT = 44, REJOIN_AT = 214, BLOCK_END = 232;
+// Meters on the homeward leg. Leave a full straight between the camera settling and the fork.
+export const TURN_END = 54, FORK_AT = TURN_END + 54, REJOIN_AT = FORK_AT + 170, BLOCK_END = REJOIN_AT + 18;
 export const STREET_NAMES = { maple:"Maple Lane", cedar:"Cedar Court" };
 export const BLOCK_CENTER = 160;
+export const TURN_RADIUS = 48, EXIT_STRAIGHT = 88;
+const quarterTurn = Math.PI / 2;
+const approach = TURN_END * 4 - TURN_RADIUS * quarterTurn - EXIT_STRAIGHT;
+
+// World coordinates face up the side street. Main Street approaches from screen-right in this frame.
+export function turnPose(meters, reducedMotion = false) {
+  const traveled = clamp(meters, 0, TURN_END) * 4;
+  const arc = clamp((traveled - approach) / TURN_RADIUS, 0, quarterTurn);
+  const exit = Math.max(0, traveled - approach - TURN_RADIUS * quarterTurn);
+  const t = clamp((exit - 6) / (EXIT_STRAIGHT - 22), 0, 1);
+  const rotation = reducedMotion ? Number(t >= .5) : t*t*(3-2*t);
+  return {
+    x: BLOCK_CENTER + Math.max(0, approach - traveled) + TURN_RADIUS * (1 - Math.sin(arc)),
+    y: EXIT_STRAIGHT - exit + TURN_RADIUS * Math.cos(arc),
+    angle: arc - quarterTurn,
+    camera: quarterTurn * (1 - rotation)
+  };
+}
 
 export function islandHalfWidth(meters) {
   const t = clamp(Math.min((meters-FORK_AT)/23,(REJOIN_AT-meters)/25),0,1);
@@ -12,12 +30,12 @@ export function islandHalfWidth(meters) {
 
 export function createDetour() {
   const layout = [
-    ["maple","bin",94,false], ["maple","bin",131,true], ["maple","van",176,false],
-    ["cedar","van",99,false], ["cedar","bin",148,true], ["cedar","van",183,true]
+    ["maple","bin",50,false], ["maple","bin",87,true], ["maple","van",132,false],
+    ["cedar","van",55,false], ["cedar","bin",104,true], ["cedar","van",139,true]
   ];
   return {
-    street:null, cleared:false,
-    hazards:layout.map(([street,kind,meters,inside])=>({street,kind,meters,inside,age:0,hit:false}))
+    street:null, cleared:false, turnTime:0,
+    hazards:layout.map(([street,kind,offset,inside])=>({street,kind,meters:FORK_AT+offset,inside,age:0,hit:false}))
   };
 }
 
