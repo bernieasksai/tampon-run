@@ -1,5 +1,5 @@
 import { seeded } from "./street.js";
-import { BLOCK_CENTER, TURN_END, REJOIN_AT, islandHalfWidth, turnPose } from "./suburbs.js";
+import { BLOCK_CENTER, PARALLEL_X, MAIN_REJOIN, REJOIN_AT, CROWD_START, islandHalfWidth, roadPose } from "./suburbs.js";
 const shapes = {
   basket:["....#..#....","...#....#...","..#......#..","############",".##########.",".#.#.##.#.#.","..#.####.#..","..########.."],
   wheel:["...######...","..##....##..",".##......##.","##........##","##.######.##","#####..#####","##..####..##",".##..##..##.",".##..##..##.","..##.##.##..","...######..."],
@@ -90,42 +90,46 @@ function chartBackground(w,h,night) {
   return {img,pts,len,night,total:len.reduce((a,b)=>a+b,0)};
 }
 let base;
-export function drawDetourMap(canvas,detour,distance,reducedMotion) {
+export function drawDetourMap(canvas,detour,distance,reducedMotion,homeMeters) {
   const c=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
-  const camera=turnPose(distance,reducedMotion).camera, cs=Math.cos(camera), sn=Math.sin(camera);
-  const project=(x,y)=>[w*(.50+.45*(cs*x-sn*y)),h*(.50+.44*(sn*x+cs*y))];
-  function position(m,side=0) {
-    if(m<=TURN_END) {
-      const p=turnPose(m);
-      return project((p.x-BLOCK_CENTER)*.0055,.26+p.y*.0036);
-    }
-    return project(side*.76*islandHalfWidth(m)/35,.26-1.11*(m-TURN_END)/(REJOIN_AT-TURN_END));
+  const current=roadPose(distance,detour.route,reducedMotion);
+  const cs=Math.cos(current.camera),sn=Math.sin(current.camera);
+  function project(x,y) {
+    // Give the neighborhood room on the chart while keeping both Main Street junctions aligned.
+    const north=-y/4;
+    const u=-.53+1.10*(x-BLOCK_CENTER)/(PARALLEL_X-BLOCK_CENTER);
+    const v=.81-1.10*Math.min(north,MAIN_REJOIN)/MAIN_REJOIN
+      -.56*Math.max(0,north-MAIN_REJOIN)/(homeMeters-MAIN_REJOIN);
+    return [w*(.5+.44*(cs*u+sn*v)),h*(.5+.44*(-sn*u+cs*v))];
   }
   function trace(points,color,width) {
     c.beginPath();c.moveTo(...points[0]);
-    for(const p of points.slice(1))c.lineTo(...p);
+    for(let i=1;i<points.length;i++)c.lineTo(...points[i]);
     c.strokeStyle=color;c.lineWidth=width;c.stroke();
   }
   c.fillStyle="#283c3b";c.fillRect(0,0,w,h);
-  const start=position(0), mainY=.26+turnPose(0).y*.0036;
-  const closed=project(-.30,mainY);
-  trace([start,closed],"#84918b",3);
-  trace([project(-.30,mainY-.09),project(-.30,mainY+.09)],"#ff987f",3);
-  const corner=[];
-  for(let m=0;m<=TURN_END;m+=2)corner.push(position(m));
-  trace(corner,"#f5d08c",3);
+  const start=project(BLOCK_CENTER,0),end=project(BLOCK_CENTER,-homeMeters*4);
+  trace([start,end],detour.route==="detour"?"#859793":"#a9debf",3);
   for(const [side,name] of [[-1,"maple"],[1,"cedar"]]){
     const points=[];
-    for(let m=TURN_END;m<=REJOIN_AT;m+=2)points.push(position(m,side));
-    const color=detour.street && detour.street!==name?"#556965":side<0?"#a0d7b2":"#e9b68a";
-    trace(points,color,detour.street===name?3:2);
+    for(let m=0;m<REJOIN_AT;m+=4){
+      const p=roadPose(m,"detour");
+      points.push(project(p.x+side*1.8*islandHalfWidth(m),p.y));
+    }
+    points.push(project(BLOCK_CENTER,-MAIN_REJOIN*4));
+    const dim=detour.route==="main" || (detour.street && detour.street!==name);
+    trace(points,dim?"#617770":side<0?"#b3d6ae":"#efc18f",detour.street===name?3:2);
   }
-  const [hx,hy]=position(REJOIN_AT);
-  c.fillStyle="#e6c899";c.fillRect(hx-4,hy-3,8,5);
+  const [px,py]=project(BLOCK_CENTER,-CROWD_START*4);
+  c.fillStyle="#ec9687";c.fillRect(px-4,py-1,2,3);c.fillRect(px,py-2,2,3);
+  const [hx,hy]=end;
+  c.fillStyle="#ed9092";c.fillRect(hx-3,hy-1,7,5);
+  trace([[hx-5,hy],[hx,hy-4],[hx+5,hy]],"#ed9092",2);
   c.fillStyle="#83dbca";c.fillRect(start[0]-2,start[1]-5,4,10);c.fillRect(start[0]-5,start[1]-2,10,4);
-  const [x,y]=position(Math.min(distance,REJOIN_AT),detour.street==="maple"?-1:1);
-  c.fillStyle="#242a36";c.fillRect(x-4,y-4,8,8);c.fillStyle="#ff958e";c.fillRect(x-2,y-2,4,4);
-  return camera-Math.PI/2;
+  const side=detour.street==="maple"?-1:detour.street==="cedar"?1:0;
+  const [x,y]=project(current.x+side*1.8*islandHalfWidth(distance),current.y);
+  c.fillStyle="#242a36";c.fillRect(x-4,y-4,8,8);c.fillStyle="#fff0b7";c.fillRect(x-2,y-2,4,4);
+  return -current.camera;
 }
 export function drawMap(canvas,progress,active,night=0) {
   const w=canvas.width,h=canvas.height;if(!w || !h)return;

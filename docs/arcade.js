@@ -3,7 +3,7 @@ import { ROUTES, PARTS, FLOW_PACKS, PROFILE_KEY, LEGACY_PROFILE_KEY, readProfile
 import { Controls } from "./controls.js";
 import { renderStreet, paintPack } from "./street.js";
 import { drawMap, drawDetourMap, icon, setIcon } from "./interface-art.js";
-import { REJOIN_AT, STREET_NAMES } from "./suburbs.js";
+import { CHOICE_AT, routeGuidance } from "./suburbs.js";
 import { Sound } from "./sound.js";
 import { TRACKS, PHARMACY_TRACK } from "./score.js";
 import { CLOSING_TIME, SHOP_HEARTS, BASH_DELAY } from "./pharmacy.js";
@@ -268,8 +268,7 @@ function updateScore() {
   setText($("speed-unit"),shop ? "LEFT" : "km/h");
   $("speed").parentElement.classList.toggle("time-low",!!shop && CLOSING_TIME-shop.time<=20);
   const goal=shop && ({exit:"Next aisle",pack:"Tampon shelf",choose:"Choose pack",register:"Checkout"})[shop.phase];
-  const detour = game.detour && !game.detour.cleared;
-  const meters = (detour ? REJOIN_AT : game.length) - game.dist;
+  const meters = (game.detour && !game.detour.route ? CHOICE_AT : game.length)-game.dist;
   const roadRemaining = game.mode==="parking" ? "Curbside" : game.driveway ? "Driveway" : Math.max(0,Math.ceil(meters/5)*5)+" m";
   setText($("remaining"),shop ? goal || shop.remaining+" left" : roadRemaining);
   const charge = shop ? Math.max(0,1-shop.cooldown/BASH_DELAY) : Math.max(0,1-game.cooldown/1.35);
@@ -282,10 +281,10 @@ function routeUI() {
     if (lastMap!==key && map.width && map.height) { drawPharmacyMap(map,shop); lastMap=key; }
     return;
   }
-  if (game.detour && !game.detour.cleared) {
-    const key=["detour",map.width,map.height,game.detour.street,Math.round(game.dist*2),motion.matches].join("/");
+  if (game.detour) {
+    const key=["detour",map.width,map.height,game.detour.route,game.detour.street,Math.round(game.dist*2),motion.matches].join("/");
     if (lastMap!==key && map.width && map.height) {
-      const north=drawDetourMap(map,game.detour,game.dist,motion.matches);
+      const north=drawDetourMap(map,game.detour,game.dist,motion.matches,game.route.meters);
       $("map-north").style.transform="rotate("+north+"rad)";
       lastMap=key;
     }
@@ -317,17 +316,17 @@ function setObjectives() {
   $("hud-order").style.setProperty("--pack-color",order.color);
   musicButton.title = "Toggle music · " + (shop ? PHARMACY_TRACK : TRACKS[game.night]).name;
   setText($("night-hud"),shop ? (shop.roomIndex+1)+"/3" : "N"+(game.night+1));
-  const detour=game.detour && !game.detour.cleared ? game.detour : null;
-  const streetName=detour && STREET_NAMES[detour.street];
-  const turning=game.mode==="detourTurn" || (game.mode==="paused" && game.previous==="detourTurn");
-  const roadGoal = turning ? "RIGHT TURN →" : detour ? (streetName?.toUpperCase() || "DETOUR ← →") : game.mode==="departing" ? "BACKING OUT" : autoDriving(game.mode) ? "AUTO-PARK" : game.pack ? "HOME" : "PHARMACY";
+  const detour=game.detour;
+  const guide=detour && routeGuidance(detour,game.dist);
+  const roadGoal=game.mode==="departing" ? "BACKING OUT" : game.driveway || game.mode==="parking" ? "AUTO-PARK" :
+    guide ? guide[0] : game.pack ? "HOME" : "PHARMACY";
   setText($("destination-name"),shop ? shop.room.name.toUpperCase() : roadGoal);
-  setText($("home-objective"),turning ? "Main Street is blocked. Turning right into the neighborhood." : detour ? (streetName ? "Follow "+streetName+" back to Harbor Row" : "Steer left for Maple or right for Cedar") : "Make it home");
-  setText($("map-title-text"),shop?"Store map":turning?"Main Street closure":detour?"Suburban detour":"Route map");
-  setText($("map-home-text"),shop?"You":detour?"Harbor Row":"Home");
+  setText($("home-objective"),guide ? guide[1] : "Make it home");
+  setText($("map-title-text"),shop?"Store map":detour?"Harbor Row":"Route map");
+  setText($("map-home-text"),shop?"You":"Home");
   if(!detour)$("map-north").style.transform="";
-  map.setAttribute("aria-label",shop?"Pharmacy floor plan, your position and the aisle objective":turning?"Main Street is closed ahead. The car turns right at the pharmacy.":detour?"Maple Lane on the left and Cedar Court on the right both rejoin Harbor Row":"Route from home to the pharmacy in Gull Harbor");
-  setIcon($("dest-icon"),turning ? "right" : game.pack ? "home" : "cross");
+  map.setAttribute("aria-label",shop?"Pharmacy floor plan, your position and the aisle objective":guide?guide[1]:"Route from home to the pharmacy in Gull Harbor");
+  setIcon($("dest-icon"),detour?.corner ? (detour.corner.turn<0 ? "left" : "right") : detour && !detour.route ? "flag" : game.pack ? "home" : "cross");
   if (game.mode === "title") {
     const saved = Boolean(profile.campaignId);
     cover.dataset.saved = String(saved);
@@ -419,7 +418,7 @@ function showCard() {
     heading = "The garage";
   } else if (game.mode === "paused") {
     label = "Night "+(game.night+1)+" · "+game.route.name; heading="Paused"; act="Resume run";
-    body = game.shop ? "The closing clock is paused." : game.previous==="detourTurn" ? "Turning right at the Main Street blockade." : game.previous==="parking" ? "Pulling in at the pharmacy." : game.pack ? "Lucy is waiting at home." : "Lucy asked for "+wantedPackText(order)+".";
+    body = game.shop ? "The closing clock is paused." : game.previous==="detourTurn" ? routeGuidance(game.detour,game.dist)[1] : game.previous==="parking" ? "Pulling in at the pharmacy." : game.pack ? "Lucy is waiting at home." : "Lucy asked for "+wantedPackText(order)+".";
     art.append(icon("pause","large-icon"));
   } else if (game.mode === "entrance") {
     label=game.route.name+" Pharmacy"; heading="Cleanup on aisle three"; act="Enter pharmacy"; symbol="basket";
@@ -502,7 +501,7 @@ function modeUI() {
 }
 function refresh(force=false) {
   if (game.mode!==lastMode) { lastMode=game.mode; modeUI(); force=true; }
-  const objective=game.shop ? game.shop.roomIndex+"/"+game.shop.phase : game.detour && !game.detour.cleared ? (game.detour.street || "fork") : "";
+  const objective=game.shop ? game.shop.roomIndex+"/"+game.shop.phase : game.detour ? routeGuidance(game.detour,game.dist)[0] : "";
   if (objective!==lastObjective) { lastObjective=objective; setObjectives();force=true; }
   if (force) { updateScore(); routeUI(); }
 }

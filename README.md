@@ -15,4 +15,6 @@ On a phone, move with the left stick, aim and fire the price gun with the right,
 
 ## Harbor Row detour
 
-On Night 1, a crowd blocks Main Street outside the pharmacy. After checkout the coupe signals and turns right automatically. The camera swings behind the car. When “Your wheel” appears, steer left at the neighborhood fork for Maple Lane on trash day or right for Cedar Court and its busy driveways. Watch for a tipping bin lid or white reverse lights. Braking gives the hazard time to clear. Both streets rejoin Harbor Row for the rest of the drive home.
+After checkout on Night 1, the pharmacy road leads up to a picket line. Hold the marked right lane at the arrows for Dock Street. The coupe turns right, then left into the neighborhood. Steer left at the fork for Maple Lane on trash day or right for Cedar Court and its reversing vans. Bay Street takes you left around the end of the block, then a final right puts you back on Main above the protest. Follow Main to Lucy’s porch light.
+
+Stay in a through lane at the first junction for the shorter drive on Main. You can weave through the gaps. A bumper hit sends a picketer and their placard tumbling and calls a backup cruiser. Three contacts call a second unit. Both routes lead to the same driveway.

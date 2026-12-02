@@ -1,7 +1,8 @@
 import { ROUTES } from "./campaign.js";
 import { clamp, hitTime } from "./geometry.js";
 import { Pharmacy } from "./pharmacy.js";
-import { BLOCK_CENTER, TURN_END, FORK_AT, REJOIN_AT, STREET_NAMES, createDetour, hazardPose, islandHalfWidth, turnPose } from "./suburbs.js";
+import { BLOCK_CENTER, CHOICE_AT, TURN_LANE, CONNECTOR_HALF_WIDTH, CROWD_END, DETOUR_EXTRA, FORK_AT,
+  STREET_NAMES, createDetour, detourLeg, hazardPose, islandHalfWidth } from "./suburbs.js";
 export { clamp } from "./geometry.js";
 
 export const LEG = ROUTES[0].meters;
@@ -127,18 +128,17 @@ export class Run {
     this.points += 250;
     if (this.night === 0) {
       this.detour = createDetour();
-      this.mode = "detourTurn";
-      this.x = turnPose(0).x;
-      this.speed = this.invul = this.shake = 0;
+      this.x = ROAD.lanes[2];
+      this.shake = 0;
     }
-    this.notice(this.detour ? "Main Street closed · Turning right" : "Pack secured · Head home", "buy");
+    this.notice(this.detour ? "Straight through · Right lane for detour" : "Pack secured · Head home", "buy");
     return true;
   }
   notice(text = "", sound = "", credit = 0) {
     this.events.push({ text, sound, credit });
   }
   score() {
-    return Math.max(0, Math.floor(this.points + (this.shop?.points || 0) + this.dist + this.leg * this.length));
+    return Math.max(0, Math.floor(this.points + (this.shop?.points || 0) + this.dist + this.leg * this.route.meters));
   }
   get finishDistance() {
     return this.length - (this.leg === 0 ? PARK_LEAD : HOME_LEAD);
@@ -262,14 +262,20 @@ export class Run {
     });
     this.nextCar = this.dist + this.route.traffic - 15 + this.random() * 34;
   }
+  spawnPursuitVehicle(kind, x) {
+    const cop = kind === "cop";
+    this.actors.push({kind, x, y:cop ? this.viewBottom+18 : this.viewTop-20,
+      hp:cop ? 2 : 3, age:0, pace:39+this.random()*6, kick:0, flash:0});
+  }
+  pursuitLane() {
+    const side = this.x > BLOCK_CENTER ? -1 : 1;
+    return clamp(this.x + side*(28+this.random()*29),77,243);
+  }
   spawnEnemy() {
     const kind = (this.enemyIndex + this.leg) % 2 ? "gang" : "cop";
-    const dir = this.x > 160 ? -1 : 1;
-    const x = clamp(this.x + dir * (28 + this.random() * 29), 77, 243);
-    const vehicle = (type, px) => ({ kind: type, x: px, y: type === "cop" ? this.viewBottom + 18 : this.viewTop - 20,
-      hp: type === "cop" ? 2 : 3, age: 0, pace: 39 + this.random() * 6, kick: 0, flash: 0 });
-    this.actors.push(vehicle(kind, x));
-    if (this.night === 2 && this.enemyIndex % 3 === 1) this.actors.push(vehicle("cop", 320 - x));
+    const x = this.pursuitLane();
+    this.spawnPursuitVehicle(kind,x);
+    if (this.night === 2 && this.enemyIndex % 3 === 1) this.spawnPursuitVehicle("cop",320-x);
     if (this.enemyIndex === 0 && this.leg === 0) this.notice("Cruiser on your tail!", "siren");
     this.enemyIndex++;
     this.heat = Math.min(3, Math.max(this.heat, 1 + this.leg + Number(this.dist > 360 || this.night === 2)));
@@ -420,32 +426,84 @@ export class Run {
     this.notice(this.hull === 1 ? "Last heart!" : message, "hit");
     if (this.hull <= 0) { this.mode = "lost"; this.speed = 0; this.notice("", "lose"); }
   }
-  turnOffMain(dt) {
-    this.detour.turnTime += dt;
-    // Pause at the pharmacy, then accelerate smoothly to neighborhood speed.
-    const moving = Math.max(0,this.detour.turnTime - .45);
-    const ramp = Math.min(moving,.75);
-    this.speed = 16 * ramp / .75;
-    this.dist = Math.min(TURN_END,.5 * this.speed * ramp + 16 * (moving - ramp));
-    this.x = turnPose(this.dist).x;
-    if (this.dist < TURN_END) return;
-    this.mode = "return";
-    this.notice("Your wheel · Maple left or Cedar right");
-  }
-  driveDetour(dt) {
+  beginCorner(leg) {
     const d = this.detour;
+    d.corner = leg;
+    d.entryX = this.x;
+    this.dist = leg.meters;
+    this.mode = "detourTurn";
+    this.vx = this.lean = this.ring = this.muzzle = 0;
+    this.shots = [];
+    this.notice(leg.id === "turnOff" ? "Right on Dock Street" : leg.id === "turnNorth" ? "Left into the neighborhood" :
+      leg.id === "turnBack" ? "Left on Bay Street" : "Right on Main · Harbor Row");
+  }
+  roundCorner(dt) {
+    const d = this.detour, corner = d.corner;
+    this.speed += clamp(20-this.speed,-24*dt,24*dt);
+    this.dist = Math.min(corner.end,this.dist+this.speed*dt);
+    const t = (this.dist-corner.meters)/corner.length;
+    // Ease the car away from the curb and hand back the wheel on the new street.
+    this.x = d.entryX+(BLOCK_CENTER-d.entryX)*t*t*(3-2*t);
+    if (this.dist < corner.end) return;
+    d.corner = null;
+    this.mode = "return";
+    if (corner.id === "merge") {
+      this.resumeTraffic("Back on Harbor Row · Head home");
+    } else {
+      this.notice(corner.id === "turnNorth" ? "Your wheel · Maple left or Cedar right" :
+        corner.id === "turnOff" ? "Dock Street · Left ahead" : "Bay Street · Right on Main ahead");
+    }
+  }
+  resumeTraffic(message) {
+    this.detour.cleared = true;
+    this.nextCar = this.dist+12; this.nextEnemy = this.dist+45; this.nextCrew = this.dist+31;
+    const mainMeters = this.dist - (this.detour.route === "detour" ? DETOUR_EXTRA : 0);
+    while (HAZARDS[this.crossIndex]?.at < mainMeters) this.crossIndex++;
+    this.notice(message,"arrive");
+  }
+  drivePicket(previous) {
+    const d = this.detour;
+    for (const person of d.crowd) {
+      if (person.hitAt !== null) continue;
+      // Sweep the front bumper across the row so a fast pass still registers once.
+      if (previous+1 > person.meters || this.dist+4.5 < person.meters || Math.abs(this.x-person.x)>11) continue;
+      person.hitAt = this.time;
+      person.force = clamp(this.speed/23,.65,1.30);
+      person.direction = Math.sign(person.x-this.x) || (person.style%2 ? 1 : -1);
+      d.contacts++;
+      this.heat = 3;
+      this.shake = .10;
+      const called = d.contacts >= 3 ? 2 : 1;
+      if (called>d.backupCalled) {
+        if (!d.backupCalled) d.nextBackup = this.dist+16;
+        d.backupCalled = called;
+        this.notice(called===1 ? "Dispatch · Cruiser requested on Main!" : "Dispatch · Send another unit!","siren");
+      } else this.notice("Placard airborne!","oops");
+    }
+    if (this.dist >= CROWD_END+32) this.resumeTraffic("Picket line cleared · Head home");
+  }
+  driveDetour(dt,previous) {
+    const d = this.detour;
+    if (!d.route) {
+      if (this.dist < CHOICE_AT) return;
+      d.route = this.x >= TURN_LANE ? "detour" : "main";
+      if (d.route === "detour") this.length += DETOUR_EXTRA;
+      else this.notice("Main Street · Mind the picket line");
+    }
+    if (d.route === "main") { this.drivePicket(previous); return; }
+    const leg = detourLeg(this.dist);
+    if (leg?.turn) { this.beginCorner(leg); return; }
+    if (leg?.id === "dock" || leg?.id === "bay") {
+      const margin = CONNECTOR_HALF_WIDTH-10;
+      this.x = clamp(this.x,BLOCK_CENTER-margin,BLOCK_CENTER+margin);
+      return;
+    }
+    if (leg?.id !== "neighborhood") return;
     if (!d.street && this.dist >= FORK_AT) {
       d.street = this.x < BLOCK_CENTER ? "maple" : "cedar";
       this.notice(STREET_NAMES[d.street] + (d.street === "maple" ? " · Trash day" : " · Watch the driveways"), "dodge");
     }
     if (!d.street) return;
-    if (this.dist >= REJOIN_AT) {
-      d.cleared = true;
-      this.nextCar = this.dist+12; this.nextEnemy = this.dist+45; this.nextCrew = this.dist+31;
-      while (HAZARDS[this.crossIndex]?.at < this.dist) this.crossIndex++;
-      this.notice("Back on Harbor Row · Head home", "arrive");
-      return;
-    }
     const island = islandHalfWidth(this.dist);
     const barrier = island + Math.min(8,island);
     this.x = d.street === "maple" ? Math.min(this.x,BLOCK_CENTER-barrier) : Math.max(this.x,BLOCK_CENTER+barrier);
@@ -517,7 +575,7 @@ export class Run {
     }
   }
   tick(dt, input = {}) {
-    if (this.mode === "detourTurn") { this.time += dt; this.turnOffMain(dt); return; }
+    if (this.mode === "detourTurn") { this.time += dt; this.roundCorner(dt); return; }
     if (this.mode === "departing" || this.mode === "arriving") {
       this.time += dt; this.driveHomePath(dt); return;
     }
@@ -538,6 +596,7 @@ export class Run {
     const targetSpeed = this.drag > 0 ? 10 : 21 + throttle * (throttle > 0 ? 13 : 12);
     const delta = (targetSpeed < this.speed ? 60 : 45) * dt;
     this.speed += clamp(targetSpeed - this.speed, -delta, delta);
+    const previous = this.dist;
     this.dist += this.speed * dt;
     const roadSpeed = this.speed * 4;
     const steer = clamp(input.steer ?? (Number(!!input.right) - Number(!!input.left)), -1, 1);
@@ -553,15 +612,24 @@ export class Run {
     if (input.horn) this.blast();
     if (this.dist >= this.finishDistance) { this.reachStop(); return; }
     if (this.detour && !this.detour.cleared) {
-      this.driveDetour(dt);
+      this.driveDetour(dt,previous);
+      if (this.mode === "detourTurn") return;
     } else {
       if (this.dist >= this.nextCar && this.dist < this.finishDistance - 40) this.spawnCar();
       if (this.dist >= this.nextEnemy && this.dist < this.finishDistance - 55) this.spawnEnemy();
       if (this.dist >= this.nextCrew && this.dist < this.finishDistance - 49) this.spawnCrew();
       const cross = HAZARDS[this.crossIndex];
-      if (cross && this.dist >= cross.at && this.dist < this.finishDistance - 35) {
+      const mainMeters = this.dist - (this.detour?.route === "detour" ? DETOUR_EXTRA : 0);
+      if (cross && mainMeters >= cross.at && this.dist < this.finishDistance - 35) {
         this.spawnCivilian(cross); this.crossIndex++;
       }
+    }
+    const d = this.detour;
+    if (d && d.backupSent < d.backupCalled && this.dist >= d.nextBackup) {
+      this.spawnPursuitVehicle("cop",this.pursuitLane());
+      d.backupSent++;
+      d.nextBackup = this.dist+58;
+      this.notice("Backup cruiser on your tail!","siren");
     }
     this.updateShots(dt);
     for (const stripe of this.stripes) stripe.y += roadSpeed * dt;

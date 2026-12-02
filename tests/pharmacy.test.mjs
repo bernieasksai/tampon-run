@@ -71,7 +71,7 @@ test("three real encounters, Lucy’s chosen pack and the till gate every road t
     assert.ok(g.buy());assert.equal(g.buy(),false);
     assert.equal(g.boughtFlow,g.route.order.id);
     assert.equal(g.cash,2000-PACK_COST);assert.equal(g.points,250+shop.points);
-    if(night===0){assert.equal(g.mode,"detourTurn");g.tick(6);}
+    if(night===0)assert.equal(g.detour.route,null);
     assert.equal(g.mode,"return");assert.equal(g.hull,2);
     g.dist=g.finishDistance-.02;g.tick(dt);
     assert.equal(g.mode,"arriving");g.tick(6);
