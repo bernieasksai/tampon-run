@@ -1,5 +1,5 @@
 import { seeded } from "./street.js";
-import { BLOCK_CENTER, PARALLEL_X, MAIN_REJOIN, REJOIN_AT, CROWD_START, islandHalfWidth, roadPose } from "./suburbs.js";
+import { BLOCK_CENTER, PARALLEL_X, MAIN_REJOIN, REJOIN_AT, PICKET_GROUPS, islandHalfWidth, roadPose } from "./suburbs.js";
 const shapes = {
   basket:["....#..#....","...#....#...","..#......#..","############",".##########.",".#.#.##.#.#.","..#.####.#..","..########.."],
   wheel:["...######...","..##....##..",".##......##.","##........##","##.######.##","#####..#####","##..####..##",".##..##..##.",".##..##..##.","..##.##.##..","...######..."],
@@ -120,8 +120,10 @@ export function drawDetourMap(canvas,detour,distance,reducedMotion,homeMeters) {
     const dim=detour.route==="main" || (detour.street && detour.street!==name);
     trace(points,dim?"#617770":side<0?"#b3d6ae":"#efc18f",detour.street===name?3:2);
   }
-  const [px,py]=project(BLOCK_CENTER,-CROWD_START*4);
-  c.fillStyle="#ec9687";c.fillRect(px-4,py-1,2,3);c.fillRect(px,py-2,2,3);
+  for(const group of PICKET_GROUPS){
+    const [px,py]=project(BLOCK_CENTER,-(group.at+group.end)*2);
+    c.fillStyle="#ec9687";c.fillRect(px-4,py-1,2,3);c.fillRect(px,py-2,2,3);
+  }
   const [hx,hy]=end;
   c.fillStyle="#ed9092";c.fillRect(hx-3,hy-1,7,5);
   trace([[hx-5,hy],[hx,hy-4],[hx+5,hy]],"#ed9092",2);

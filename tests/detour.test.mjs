@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Run, PACK_COST, controllable, DRIVEWAY_X } from "../docs/engine.js";
-import { BLOCK_CENTER, CHOICE_AT, TURN_LANE, CONNECTOR_HALF_WIDTH, FORK_AT, REJOIN_AT, MAIN_REJOIN, DETOUR_EXTRA,
-  CROWD_START, FORK_END, detourLeg, hazardPose, islandHalfWidth, picketFlight, roadPose } from "../docs/suburbs.js";
+import { BLOCK_CENTER, CHOICE_AT, CONNECTOR_HALF_WIDTH, FORK_AT, REJOIN_AT, MAIN_REJOIN, DETOUR_EXTRA,
+  BAY_Y, PICKET_GROUPS, FORK_END, detourLeg, hazardPose, islandHalfWidth, picketFlight, roadPose } from "../docs/suburbs.js";
 
 const step=1/120;
 function leaveShop(night=0) {
@@ -14,7 +14,7 @@ function leaveShop(night=0) {
   return g;
 }
 function driveUntil(g,condition,input={},limit=40) {
-  for(let n=0;n<limit/step && !condition();n++)g.tick(step,input);
+  for(let n=0;n<limit/step && !condition();n++)g.tick(step,typeof input==="function"?input():input);
   assert.ok(condition(),"drive reached its next landmark");
 }
 const near=(x,y,epsilon=1e-7)=>assert.ok(Math.abs(x-y)<epsilon,x+" vs "+y);
@@ -121,19 +121,50 @@ test("picket contacts tumble once, freeze on pause, and dispatch actual extra cr
   driveUntil(g,()=>g.detour.backupSent===2);
   assert.ok(g.dist>firstDispatch+50);assert.ok(g.detour.contacts>=3);
   assert.equal(g.events.filter(e=>e.text.includes("Backup cruiser on your tail")).length,2);
-  assert.equal(g.detour.contacts,g.detour.crowd.filter(p=>p.hitAt!==null).length);
-  assert.equal(picketFlight(first,g.time),1);assert.equal(g.detour.cleared,true);
+  assert.equal(g.detour.cleared,false);
+  driveUntil(g,()=>g.detour.cleared);
+  const touched=g.detour.crowd.filter(p=>p.hitAt!==null);
+  assert.equal(g.detour.contacts,touched.length);
+  assert.equal(new Set(touched.map(p=>p.group)).size,3);
+  assert.equal(g.detour.backupSent,2);assert.equal(picketFlight(first,g.time),1);
   assert.deepEqual([g.length,g.cash,g.bounties,g.bountyCash],[base,paid,0,0]);
 });
 
-test("a clean line through the crowd and an isolated impact have distinct neighborhood responses",()=>{
-  for(const [steeringX,hits] of [[160,0],[110,1]]){
-    const g=leaveShop();driveUntil(g,()=>g.detour.route==="main");
-    assert.ok(steeringX<TURN_LANE);
-    g.x=steeringX;driveUntil(g,()=>g.dist>=CROWD_START+3);
-    g.x=160;driveUntil(g,()=>g.detour.cleared);
-    assert.equal(g.detour.contacts,hits);assert.equal(g.detour.backupCalled,hits);
-    assert.equal(g.detour.backupSent,hits);assert.equal(g.heat,hits?3:2);
+test("three dense, separated pickets fit between the turnoff and Bay Street",()=>{
+  const {crowd}=leaveShop().detour;
+  assert.equal(PICKET_GROUPS.length,3);assert.ok(crowd.length>=150);
+  let last=CHOICE_AT;
+  for(const [i,group] of PICKET_GROUPS.entries()){
+    const members=crowd.filter(p=>p.group===i);
+    assert.ok(members.length>=40);
+    const first=Math.min(...members.map(p=>p.meters));
+    assert.ok(first-last>(i===0?25:45),"there is room to choose a lane");
+    last=Math.max(...members.map(p=>p.meters));
+    assert.ok(last<=group.end);
+  }
+  assert.ok(last<-BAY_Y/4-25,"the detour returns beyond the last crowd");
+});
+
+test("the shifting openings can be driven cleanly, and backup carries across groups",()=>{
+  for(const {lanes,contacts} of [
+    {lanes:[160,100,220],contacts:[0,0,0]},
+    {lanes:[160,100,212],contacts:[0,0,1]},
+    {lanes:[153,106,212],contacts:[1,2,3]}
+  ]){
+    const g=leaveShop();
+    for(const [i,group] of PICKET_GROUPS.entries()){
+      driveUntil(g,()=>g.dist>=group.end+8,()=>{
+        const dx=lanes[i]-g.x;
+        return {steer:Math.abs(dx)>.8?Math.sign(dx):0,throttle:1};
+      });
+      assert.equal(g.detour.route,"main");assert.equal(g.detour.cleared,false);
+      assert.equal(g.detour.contacts,contacts[i]);
+      assert.equal(g.detour.backupCalled,contacts[i]>=3?2:Number(contacts[i]>0));
+    }
+    driveUntil(g,()=>g.detour.cleared);
+    assert.equal(g.detour.backupSent,g.detour.backupCalled);
+    assert.equal(g.heat,contacts[2]?3:2);
+    assert.equal(g.events.filter(e=>e.text.includes("Last picket line cleared")).length,1);
     driveUntil(g,()=>g.mode==="arriving",{left:true,throttle:1,horn:true});
     g.tick(6);assert.equal(g.mode,"won");assert.equal(g.x,DRIVEWAY_X);
     g.start();assert.equal(g.detour,null);assert.equal(g.heat,0);

@@ -40,7 +40,40 @@ export const REJOIN_AT = end.meters, MAIN_REJOIN = -end.y/4;
 export const DETOUR_EXTRA = REJOIN_AT-MAIN_REJOIN;
 export const PARALLEL_X = parallel.x, PARALLEL_END = parallel.end;
 export const DOCK_Y = -(CHOICE_AT+radius)*4, BAY_Y = -(MAIN_REJOIN-radius)*4;
-export const CROWD_START = CHOICE_AT+33, CROWD_END = CROWD_START+36;
+// Each # is a street picketer. Read the rows in driving order, from the pharmacy toward home.
+export const PICKET_GROUPS = [
+  { at:CHOICE_AT+33, spacing:5.5, gapColumn:6, rows:[
+    ".####...##.##", "###.##...####", ".####..####.#", "##.##...####.",
+    "####.#..#####", "#.###..###.##", "###.#...#####", ".####...#.###"
+  ] },
+  { at:200, spacing:6, gapColumn:2, rows:[
+    "#...###..###.", "##...####.###", "#..###.#####.",
+    "#...#####.###", "#..##.###.##.", ".#..###.#####"
+  ] },
+  { at:295, spacing:6.5, gapColumn:10, rows:[
+    ".####.###...#", "###.#####..##", "##.#######...", "####.####...#",
+    "#.####.##..##", "#####.##.#..#", ".####.###...#"
+  ] }
+].map(group=>({...group, end:group.at+(group.rows.length-1)*group.spacing+2}));
+
+function streetPicketers() {
+  const people = [];
+  for (const [groupIndex,group] of PICKET_GROUPS.entries()) {
+    for (const [row,line] of group.rows.entries()) {
+      for (let col=0;col<line.length;col++) {
+        if (line[col] !== "#") continue;
+        // Widen the two edges of each opening enough for a thumb-steered coupe.
+        const edge = col-group.gapColumn;
+        const spread = Math.abs(edge) === 1 ? edge*4 : 0;
+        const x = 70+col*15+spread+(row*5+col*3+groupIndex*2)%7-3;
+        const meters = group.at+row*group.spacing+((col*5+row*3+groupIndex*2)%7-3)*.55;
+        people.push({x,meters,group:groupIndex,style:row*7+col*5+groupIndex,hitAt:null,direction:0});
+      }
+    }
+  }
+  // Far rows paint first so foreground faces and raised placards stay legible.
+  return people.sort((a,b)=>b.meters-a.meters);
+}
 
 export function detourLeg(meters) {
   return legs.find(leg => meters < leg.end);
@@ -66,21 +99,16 @@ export function createDetour() {
     ["maple","bin",50,false], ["maple","bin",87,true], ["maple","van",132,false],
     ["cedar","van",55,false], ["cedar","bin",104,true], ["cedar","van",139,true]
   ];
-  // Each sign belongs to a person. Stagger the picket so there are openings to steer through.
-  const rows = [[81,110,141,182,237], [94,128,177,207,247], [76,115,145,185,228], [89,133,179,215,245]];
-  const crowd = rows.flatMap((xs,row)=>xs.map((x,col)=>({
-    x, meters:CROWD_START+row*12+(col*2+row)%5-2, style:row*5+col, hitAt:null, direction:0
-  })));
   return {
     route:null, street:null, cleared:false, corner:null, entryX:0,
-    crowd, contacts:0, backupCalled:0, backupSent:0, nextBackup:Infinity,
+    crowd:streetPicketers(), contacts:0, backupCalled:0, backupSent:0, nextBackup:Infinity,
     hazards:layout.map(([street,kind,offset,inside])=>({street,kind,meters:FORK_AT+offset,inside,age:0,hit:false}))
   };
 }
 
 const guidance = {
-  approach:["↑ MAIN  /  → DETOUR","Stay straight through the picket line or take the marked right lane. Bumper hits bring extra cruisers."],
-  main:["MAIN STREET","Pick a gap in the crowd. Bumper hits call police backup."],
+  approach:["↑ MAIN  /  → DETOUR","Stay straight through three picket lines or take the marked right lane. Bumper hits bring extra cruisers."],
+  main:["MAIN STREET","Look for a new gap in each of the three crowds. Bumper hits call police backup."],
   turnOff:["RIGHT TURN","Turning right off Main onto Dock Street."],
   dock:["DOCK STREET","Follow Dock Street to the left turn into the neighborhood."],
   turnNorth:["LEFT TURN","Turning left onto the streets that run parallel to Main."],

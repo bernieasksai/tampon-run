@@ -1,7 +1,7 @@
 import { ROUTES } from "./campaign.js";
 import { clamp, hitTime } from "./geometry.js";
 import { Pharmacy } from "./pharmacy.js";
-import { BLOCK_CENTER, CHOICE_AT, TURN_LANE, CONNECTOR_HALF_WIDTH, CROWD_END, DETOUR_EXTRA, FORK_AT,
+import { BLOCK_CENTER, CHOICE_AT, TURN_LANE, CONNECTOR_HALF_WIDTH, PICKET_GROUPS, DETOUR_EXTRA, FORK_AT,
   STREET_NAMES, createDetour, detourLeg, hazardPose, islandHalfWidth } from "./suburbs.js";
 export { clamp } from "./geometry.js";
 
@@ -462,7 +462,7 @@ export class Run {
     this.notice(message,"arrive");
   }
   drivePicket(previous) {
-    const d = this.detour;
+    const d = this.detour, contactsBefore = d.contacts;
     for (const person of d.crowd) {
       if (person.hitAt !== null) continue;
       // Sweep the front bumper across the row so a fast pass still registers once.
@@ -471,6 +471,8 @@ export class Run {
       person.force = clamp(this.speed/23,.65,1.30);
       person.direction = Math.sign(person.x-this.x) || (person.style%2 ? 1 : -1);
       d.contacts++;
+    }
+    if (d.contacts > contactsBefore) {
       this.heat = 3;
       this.shake = .10;
       const called = d.contacts >= 3 ? 2 : 1;
@@ -480,7 +482,7 @@ export class Run {
         this.notice(called===1 ? "Dispatch · Cruiser requested on Main!" : "Dispatch · Send another unit!","siren");
       } else this.notice("Placard airborne!","oops");
     }
-    if (this.dist >= CROWD_END+32) this.resumeTraffic("Picket line cleared · Head home");
+    if (this.dist >= PICKET_GROUPS.at(-1).end+32) this.resumeTraffic("Last picket line cleared · Head home");
   }
   driveDetour(dt,previous) {
     const d = this.detour;
@@ -488,7 +490,7 @@ export class Run {
       if (this.dist < CHOICE_AT) return;
       d.route = this.x >= TURN_LANE ? "detour" : "main";
       if (d.route === "detour") this.length += DETOUR_EXTRA;
-      else this.notice("Main Street · Mind the picket line");
+      else this.notice("Main Street · Three picket lines ahead");
     }
     if (d.route === "main") { this.drivePicket(previous); return; }
     const leg = detourLeg(this.dist);

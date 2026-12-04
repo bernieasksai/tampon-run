@@ -1,6 +1,6 @@
 import { PLAYER_Y, PARK_X, DRIVEWAY_Y, ROAD, civilian, streetPan } from "./engine.js";
 import { FLOW_PACKS, ROUTES } from "./campaign.js";
-import { BLOCK_CENTER, CHOICE_AT, TURN_LANE, CONNECTOR_HALF_WIDTH, CROWD_START, DOCK_Y, BAY_Y, PARALLEL_X, PARALLEL_END,
+import { BLOCK_CENTER, CHOICE_AT, TURN_LANE, CONNECTOR_HALF_WIDTH, PICKET_GROUPS, DOCK_Y, BAY_Y, PARALLEL_X, PARALLEL_END,
   FORK_AT, FORK_END, hazardPose, islandHalfWidth, picketFlight, roadPose } from "./suburbs.js";
 
 const TILE_W = 768, TILE_H = 186, SHIFT = (TILE_W - 320) / 2;
@@ -454,14 +454,48 @@ function makeHarborBlock() {
 
 const coats=["#db7d79","#78adbe","#d2a05f","#ab8cbf","#80ac8f","#cb88a3"];
 const faces=["#e7bd9b","#ab785e","#ce9879","#936952"];
-const sidewalkPickets = [
-  [43,-21],[34,-13],[47,-10],[39,-3],[46,5],[32,13],[43,17],[36,27],[48,32],
-  [278,19],[288,23],[275,28],[284,35],[275,44]
-].map(([x,offset],i)=>({x,meters:CROWD_START+offset,style:20+i,direction:0}));
+const signColors=[
+  ["#eed4ac","#f2b68e","#e7aaa9"], ["#b2dcd0","#a0cadb","#e1dbaf"], ["#e9b0bd","#d2b9e2","#f0d8a8"]
+];
+const sidewalkPickets=PICKET_GROUPS.flatMap((group,index)=>{
+  const people=[];
+  const first=group.at-(index===0 ? 40 : 7);
+  for(let row=0,m=first;m<group.end+7;row++,m+=4.5){
+    for(const side of [-1,1]){
+      // Keep the Dock Street turn lane open where it crosses the east sidewalk.
+      if(side>0 && Math.abs(-4*m-DOCK_Y)<CONNECTOR_HALF_WIDTH+12)continue;
+      const curb=side<0?ROAD.left:ROAD.right;
+      const x=curb+side*(10+(row*5+index)%6), style=row*3+index+(side+1);
+      people.push({x,meters:m+side*.65,group:index,style});
+      if((row+index)%3!==1)people.push({x:x+side*12,meters:m+1.9,group:index,style:style+5});
+    }
+  }
+  return people.sort((a,b)=>b.meters-a.meters);
+});
+const standingPickets=[];
 function picketer(c,person,time,reducedMotion) {
-  const n=person.style, t=picketFlight(person,time), dir=person.direction, force=person.force || 1;
-  const x=person.x+dir*(54*t-15*t*t)*force,y=-person.meters*4-18*t*force;
-  const hop=4*t*(1-t)*force, bob=!t && !reducedMotion ? Math.floor((time*3+n)%2) : 0;
+  // Coat, skin, sign and hat combinations repeat every twelve styles.
+  const n=person.style%12, t=picketFlight(person,time);
+  const y=Math.round(-person.meters*4);
+  if(!t){
+    const bob=reducedMotion ? 0 : Math.floor((time*3+n)%2);
+    const key=(person.group*12+n)*2+bob;
+    if(!standingPickets[key]){
+      const tile=document.createElement("canvas");tile.width=34;tile.height=36;
+      const pen=tile.getContext("2d");pen.translate(17,28);
+      paintPicketer(pen,n,person.group,bob,0,0,1,false);
+      standingPickets[key]=tile;
+    }
+    c.drawImage(standingPickets[key],person.x-17,y-28);
+    return;
+  }
+  c.save();c.translate(person.x,y);
+  paintPicketer(c,n,person.group,0,t,person.direction,person.force,reducedMotion);
+  c.restore();
+}
+function paintPicketer(c,n,group,bob,t,dir,force,reducedMotion) {
+  const x=dir*(54*t-15*t*t)*force,y=-18*t*force;
+  const hop=4*t*(1-t)*force;
   const ink="#30303b",face=faces[n%faces.length];
   R(c,"#242d37",x-5,y+3,10,3);
   c.save();c.translate(Math.round(x),Math.round(y-(reducedMotion?8:33)*hop));
@@ -475,10 +509,10 @@ function picketer(c,person,time,reducedMotion) {
   R(c,face,-6,-5+bob,2,3);R(c,face,4,-6+bob,2,3);c.restore();
 
   const side=n%2?1:-1;
-  c.save();c.translate(Math.round(person.x+side*5+dir*75*t*force),Math.round(y-5+bob-(reducedMotion?12:45)*hop));
+  c.save();c.translate(Math.round(side*5+dir*75*t*force),Math.round(y-5+bob-(reducedMotion?12:45)*hop));
   c.rotate(t ? dir*t*(reducedMotion?1.4:5.1) : side*.07);
   R(c,"#bc9e79",0,-13,2,15);R(c,"#413842",-7,-18,15,9);
-  R(c,["#eed4ac","#b2dcd0","#e7aaa9"][n%3],-6,-17,13,7);
+  R(c,signColors[group][n%3],-6,-17,13,7);
   if(n%4===0){
     R(c,"#a35364",-3,-15,2,2);R(c,"#a35364",1,-15,2,2);
     R(c,"#a35364",-2,-13,4,1);R(c,"#a35364",-1,-12,2,1);
@@ -560,10 +594,15 @@ function drawHarbor(c,s,pose,reducedMotion) {
   c.save();c.translate(BLOCK_CENTER,PLAYER_Y);c.rotate(-pose.camera);c.translate(-pose.x,-pose.y);
   c.drawImage(makeHarborBlock(),districtLeft,districtTop);
   const viewRadius=Math.hypot(c.canvas.width,c.canvas.height);
+  const cs=Math.cos(pose.camera),sn=Math.sin(pose.camera);
+  const halfWidth=c.canvas.width/2+4;
   for(const group of [sidewalkPickets,s.detour.crowd]){
     for(const person of group){
-      if(Math.abs(pose.y+person.meters*4)<viewRadius && Math.abs(pose.x-person.x)<viewRadius)
-        picketer(c,person,s.time,reducedMotion);
+      const dx=person.x-pose.x,dy=-person.meters*4-pose.y;
+      const screenY=PLAYER_Y+dy*cs-dx*sn;
+      const margin=person.hitAt==null ? 32 : 138;
+      if(Math.abs(dx*cs+dy*sn)>halfWidth+margin || screenY<s.viewTop-margin || screenY>s.viewBottom+margin)continue;
+      picketer(c,person,s.time,reducedMotion);
     }
   }
   c.translate(PARALLEL_X-BLOCK_CENTER,0);
