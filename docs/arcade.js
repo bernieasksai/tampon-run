@@ -1,8 +1,9 @@
-import { Run, GANGSTER_BOUNTIES, PACK_COST, playing, viewport } from "./engine.js";
+import { Run, GANGSTER_BOUNTIES, PACK_COST, playing, autoDriving, viewport } from "./engine.js";
 import { ROUTES, PARTS, FLOW_PACKS, PROFILE_KEY, LEGACY_PROFILE_KEY, readProfile, updateProfile, startCampaign, installPart, completeRoute } from "./campaign.js";
 import { Controls } from "./controls.js";
 import { renderStreet, paintPack } from "./street.js";
-import { drawMap, icon, setIcon } from "./interface-art.js";
+import { drawMap, drawDetourMap, icon, setIcon } from "./interface-art.js";
+import { CHOICE_AT, routeGuidance } from "./suburbs.js";
 import { Sound } from "./sound.js";
 import { TRACKS, PHARMACY_TRACK } from "./score.js";
 import { CLOSING_TIME, SHOP_HEARTS, BASH_DELAY } from "./pharmacy.js";
@@ -29,7 +30,7 @@ const game = new Run();
 game.title(profile.selected, profile.parts);
 const controls = new Controls(game, { drive: $("drive-stick"), aim: $("aim-stick"), horn: $("pad-horn"), surface: street }, () => audio.unlock());
 let lastMode = "", toastUntil = 0, lastUi = -1, lastMap = "";
-let lastAisle = "";
+let lastObjective = "";
 let previousFrame = 0, accumulator = 0;
 const STEP = 1 / 120;
 const money = cents => "$" + (cents / 100).toFixed(2);
@@ -267,7 +268,9 @@ function updateScore() {
   setText($("speed-unit"),shop ? "LEFT" : "km/h");
   $("speed").parentElement.classList.toggle("time-low",!!shop && CLOSING_TIME-shop.time<=20);
   const goal=shop && ({exit:"Next aisle",pack:"Tampon shelf",choose:"Choose pack",register:"Checkout"})[shop.phase];
-  setText($("remaining"),shop ? goal || shop.remaining+" left" : game.mode==="parking" ? "Curbside" : Math.max(0,Math.ceil((game.finishDistance-game.dist)/5)*5)+" m");
+  const meters = (game.detour && !game.detour.route ? CHOICE_AT : game.length)-game.dist;
+  const roadRemaining = game.mode==="parking" ? "Curbside" : game.driveway ? "Driveway" : Math.max(0,Math.ceil(meters/5)*5)+" m";
+  setText($("remaining"),shop ? goal || shop.remaining+" left" : roadRemaining);
   const charge = shop ? Math.max(0,1-shop.cooldown/BASH_DELAY) : Math.max(0,1-game.cooldown/1.35);
   Array.from(meter.children).forEach((chunk,i) => chunk.classList.toggle("charged",i < Math.floor(charge*4)));
   $("pad-charge").style.transform = "scaleX(" + charge.toFixed(2) + ")";
@@ -276,6 +279,15 @@ function routeUI() {
   if (game.shop) {
     const shop=game.shop, key=["shop",map.width,map.height,shop.roomIndex,Math.floor(shop.time*5),shop.phase].join("/");
     if (lastMap!==key && map.width && map.height) { drawPharmacyMap(map,shop); lastMap=key; }
+    return;
+  }
+  if (game.detour) {
+    const key=["detour",map.width,map.height,game.detour.route,game.detour.street,Math.round(game.dist*2),motion.matches].join("/");
+    if (lastMap!==key && map.width && map.height) {
+      const north=drawDetourMap(map,game.detour,game.dist,motion.matches,game.route.meters);
+      $("map-north").style.transform="rotate("+north+"rad)";
+      lastMap=key;
+    }
     return;
   }
   const p = game.leg ? 1-game.dist/game.length : game.dist/game.length;
@@ -304,8 +316,17 @@ function setObjectives() {
   $("hud-order").style.setProperty("--pack-color",order.color);
   musicButton.title = "Toggle music · " + (shop ? PHARMACY_TRACK : TRACKS[game.night]).name;
   setText($("night-hud"),shop ? (shop.roomIndex+1)+"/3" : "N"+(game.night+1));
-  setText($("destination-name"),shop ? shop.room.name.toUpperCase() : game.mode==="parking" ? "AUTO-PARK" : game.pack ? "HOME" : "PHARMACY");
-  setIcon($("dest-icon"),game.pack ? "home" : "cross");
+  const detour=game.detour;
+  const guide=detour && routeGuidance(detour,game.dist);
+  const roadGoal=game.mode==="departing" ? "BACKING OUT" : game.driveway || game.mode==="parking" ? "AUTO-PARK" :
+    guide ? guide[0] : game.pack ? "HOME" : "PHARMACY";
+  setText($("destination-name"),shop ? shop.room.name.toUpperCase() : roadGoal);
+  setText($("home-objective"),guide ? guide[1] : "Make it home");
+  setText($("map-title-text"),shop?"Store map":detour?"Harbor Row":"Route map");
+  setText($("map-home-text"),shop?"You":"Home");
+  if(!detour)$("map-north").style.transform="";
+  map.setAttribute("aria-label",shop?"Pharmacy floor plan, your position and the aisle objective":guide?guide[1]:"Route from home to the pharmacy in Gull Harbor");
+  setIcon($("dest-icon"),detour?.corner ? (detour.corner.turn<0 ? "left" : "right") : detour && !detour.route ? "flag" : game.pack ? "home" : "cross");
   if (game.mode === "title") {
     const saved = Boolean(profile.campaignId);
     cover.dataset.saved = String(saved);
@@ -397,7 +418,7 @@ function showCard() {
     heading = "The garage";
   } else if (game.mode === "paused") {
     label = "Night "+(game.night+1)+" · "+game.route.name; heading="Paused"; act="Resume run";
-    body = game.shop ? "The closing clock is paused." : game.previous==="parking" ? "Pulling in at the pharmacy." : game.pack ? "Lucy is waiting at home." : "Lucy asked for "+wantedPackText(order)+".";
+    body = game.shop ? "The closing clock is paused." : game.previous==="detourTurn" ? routeGuidance(game.detour,game.dist)[1] : game.previous==="parking" ? "Pulling in at the pharmacy." : game.pack ? "Lucy is waiting at home." : "Lucy asked for "+wantedPackText(order)+".";
     art.append(icon("pause","large-icon"));
   } else if (game.mode === "entrance") {
     label=game.route.name+" Pharmacy"; heading="Cleanup on aisle three"; act="Enter pharmacy"; symbol="basket";
@@ -418,7 +439,7 @@ function showCard() {
     const won=game.mode==="won";
     label="Night "+(game.night+1)+" · "+game.route.name;
     heading=won?"Pack delivered!":"Wrecked!";
-    body=won?(game.night<ROUTES.length-1?(freshUnlock?ROUTES[game.night+1].name+" unlocked. ":"")+"$12.01 in change went to the garage.":"All three routes cleared. “Thanks, babe. Did you keep the receipt?”")
+    body=won?(game.night<ROUTES.length-1?(freshUnlock?ROUTES[game.night+1].name+" unlocked. ":"")+money(game.cash-game.bountyCash)+" in change went to the garage.":"All three routes cleared. “Thanks, babe. Did you keep the receipt?”")
       :game.pack?"The pack is fine. Your coupe needs a tow.":"Your coupe needs a tow. The pharmacy is still open.";
     act=won?"Visit garage":"Retry night "+(game.night+1); symbol=won?"wrench":"retry";
     art.append(icon(won?"heart":"bolt","large-icon"));
@@ -450,7 +471,7 @@ function modeUI() {
   const title=game.mode==="title", go=playing(game.mode), card=!title&&!go;
   const shop=!!game.shop;
   screen.dataset.scene=shop?"pharmacy":"road";
-  screen.dataset.parking=String(game.mode==="parking");
+  screen.dataset.parking=String(autoDriving(game.mode));
   setText($("health-label"),shop?"Shopper HP":"Car health"); setText($("heat-label"),shop?"Aisles":"Heat level");
   setText(meterLabel,shop?"Bash":"Horn"); setText($("drive-label"),shop?"Move":"Drive");
   setText($("aim-label"),shop?"Aim / Tag":"Aim / Fire"); setText($("pad-action"),shop?"Bash":"Horn");
@@ -461,13 +482,12 @@ function modeUI() {
   setText($("key-move"),shop?"Move":"Drive");setText($("key-action"),shop?"Basket bash":"Shock horn");
   setText($("mobile-tip"),shop?"Walk with the left stick. Aim and tag with the right. Bash swings your basket.":"Left stick steers. Push up for gas and down for brake. Hold and drag the right stick to aim and fire.");
   $("shop-tip").hidden=!shop;$("road-tip").hidden=shop;
-  setText($("map-title-text"),shop?"Store map":"Route map");setText($("map-home-text"),shop?"You":"Home");setText($("map-goal-text"),shop?"Objective":"Pharmacy");
-  map.setAttribute("aria-label",shop?"Pharmacy floor plan, your position and the aisle objective":"Route from home to the pharmacy in Gull Harbor");
+  setText($("map-goal-text"),shop?"Objective":"Pharmacy");
   street.setAttribute("aria-label",shop?"Pharmacy floor. Move with the left stick or WASD, aim and tag with the right stick or mouse. Bash to clear space.":"Overhead road. Drive with the left stick, aim and fire with the right stick, or use keyboard and mouse.");
   document.body.classList.toggle("in-game",!title);
   screen.dataset.mode=title?"title":"road"; cover.hidden=!title; street.hidden=title;
   hud.hidden=!go; overlay.hidden=!card; $("touch-controls").hidden=!go;
-  $("touch-controls").inert=game.mode==="parking";
+  $("touch-controls").inert=autoDriving(game.mode);
   pauseButton.hidden=!(go||game.mode==="paused");
   bestTag.hidden=!best; setText(bestTag,"Best "+padded(best));
   setText(pauseButton.querySelector("span"),game.mode==="paused"?"Resume":"Pause");
@@ -481,8 +501,8 @@ function modeUI() {
 }
 function refresh(force=false) {
   if (game.mode!==lastMode) { lastMode=game.mode; modeUI(); force=true; }
-  const aisle=game.shop ? game.shop.roomIndex+"/"+game.shop.phase : "";
-  if (aisle!==lastAisle) { lastAisle=aisle; setObjectives();force=true; }
+  const objective=game.shop ? game.shop.roomIndex+"/"+game.shop.phase : game.detour ? routeGuidance(game.detour,game.dist)[0] : "";
+  if (objective!==lastObjective) { lastObjective=objective; setObjectives();force=true; }
   if (force) { updateScore(); routeUI(); }
 }
 function renderGame(input) {
@@ -532,8 +552,9 @@ function frame(time) {
     active=playing(game.mode);
     renderGame(input);
   }
+  refresh();
   if (game.events.length) deliverEvents(seconds);
-  refresh(); audio.music(game.shop ? Math.min(3,game.shop.enemies.length) : game.heat);
+  audio.music(game.shop ? Math.min(3,game.shop.enemies.length) : game.heat);
   if (active && seconds-lastUi>.065) { updateScore(); routeUI(); lastUi=seconds; }
   if (toastUntil && seconds>toastUntil) { $("toast").classList.remove("show"); toastUntil=0; }
 }

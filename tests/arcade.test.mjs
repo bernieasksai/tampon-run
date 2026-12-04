@@ -9,6 +9,7 @@ function emptyRoad(parts = []) {
   const game = new Run(() => .5);
   game.start(0, parts);
   game.answerLucy(); game.answerLucy();
+  game.tick(4);
   game.nextCrew = game.nextCar = game.nextEnemy = Infinity;
   game.crossIndex = 99;
   return game;
@@ -132,7 +133,7 @@ test("both sidewalks have visible lookouts outside bumper reach that can be shot
   for (const leg of [0, 1]) {
     for (const side of [-1, 1]) {
       const g = emptyRoad();
-      if (leg) { reachRegister(g); g.buy(); }
+      if (leg) { reachRegister(g); g.buy(); g.tick(6); assert.equal(g.mode,"return"); }
       for (let i = 0; i < 5; i++) g.spawnCrew();
       const target = g.actors.find(a => a.sidewalk && Math.sign(a.homeX - 160) === side);
       assert.ok(target);
@@ -180,8 +181,9 @@ test("garage purchases, reload, route selection and fresh errand money", () => {
   saveProfile(storage,p);p=readProfile(storage);assert.deepEqual(p.parts,["loader"]);assert.equal(p.bank,201);assert.equal(p.cleared,1);
   const g=emptyRoad();g.start(p.selected,p.parts);assert.equal(g.rapid,true);assert.equal(g.length,ROUTES[1].meters);
   g.answerLucy();g.answerLucy();
+  g.tick(4);
   reachRegister(g);assert.ok(g.buy());assert.ok(!g.buy());assert.equal(g.cash,1201);
-  g.reachStop();assert.equal(g.mode,"won");
+  g.reachStop();assert.equal(g.mode,"arriving");g.tick(6);assert.equal(g.mode,"won");
   const upgraded=emptyRoad(["armor","bumper","loader"]);assert.equal(upgraded.hull,5);
   upgraded.fire();assert.equal(upgraded.shotTimer,.125);
   raw='{"version":1,"bank":-5,"selected":5,"parts":["bogus","armor","armor"]}';

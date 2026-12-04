@@ -1,6 +1,8 @@
 import { ROUTES } from "./campaign.js";
 import { clamp, hitTime } from "./geometry.js";
 import { Pharmacy } from "./pharmacy.js";
+import { BLOCK_CENTER, CHOICE_AT, TURN_LANE, CONNECTOR_HALF_WIDTH, PICKET_GROUPS, DETOUR_EXTRA, FORK_AT,
+  STREET_NAMES, createDetour, detourLeg, hazardPose, islandHalfWidth } from "./suburbs.js";
 export { clamp } from "./geometry.js";
 
 export const LEG = ROUTES[0].meters;
@@ -9,6 +11,7 @@ export const PACK_COST = 799;
 export const PLAYER_Y = 186;
 export const ROAD = { left: 58, right: 262, lanes: [83, 133, 187, 237] };
 export const PARK_LEAD = 36, PARK_X = ROAD.right - 13;
+export const HOME_LEAD = 30, DRIVEWAY_X = 305, DRIVEWAY_Y = PLAYER_Y - 32;
 export const GANGSTER_BOUNTIES = {
   ram: { label: "Ram bounty", cents: 1000, points: 250 },
   shot: { label: "Shot bounty", cents: 500, points: 125 }
@@ -22,9 +25,20 @@ const HAZARDS = [
 const HORN_RANGE = 77;
 export const driving = mode => mode === "outbound" || mode === "return";
 export const controllable = mode => driving(mode) || mode === "pharmacy";
-export const playing = mode => controllable(mode) || mode === "parking";
+export const autoDriving = mode => mode === "parking" || mode === "departing" || mode === "arriving" || mode === "detourTurn";
+export const playing = mode => controllable(mode) || autoDriving(mode);
 export const hostile = a => a.kind === "cop" || a.kind === "gang";
 export const civilian = a => a.kind === "grandma" || a.kind === "cat" || a.kind === "dog";
+
+export function streetPan(run, width) {
+  if (run.parking) return clamp((426-width)*.40, 0, 58)*run.parking.progress;
+  const distance = run.leg ? run.length-run.dist : run.dist;
+  return clamp((432-width)/2, 0, 85)*clamp(1-distance/42, 0, 1);
+}
+
+function parkingProgress(t, initialSlope) {
+  return t*t*(3-2*t) + initialSlope*t*(1-t)**2;
+}
 
 export function viewport(width, height) {
   const scale = Math.min(height / 256, width / 250);
@@ -50,7 +64,8 @@ export class Run {
     this.rapid = parts.includes("loader");
     this.maxHull = MAX_HULL + Number(parts.includes("armor"));
     Object.assign(this, {
-      mode: "outbound", previous: null, shop: null, parking: null, leg: 0, dist: 0, speed: 15,
+      mode: "outbound", previous: null, shop: null, parking: null, driveway: null, leg: 0, dist: 0, speed: 15,
+      detour:null,
       x: 180, vx: 0, lean: 0, time: 0, points: 0, hull: this.maxHull, cash: 2000,
       pack: false, boughtFlow: null, heat: 0, blasted: 0, dodged: 0, bumps: 0,
       bounties: 0, bountyCash: 0, grannies: 0, wrecks: 0, offRoad: 0, settled: false,
@@ -62,6 +77,7 @@ export class Run {
   }
   start(night = 0, parts = []) {
     this.reset(night, parts);
+    this.beginDriveway(true);
     this.mode = "call";
     this.speed = 0;
     this.notice("", "call");
@@ -70,8 +86,7 @@ export class Run {
     if (this.mode === "call") {
       this.mode = "request";
     } else if (this.mode === "request") {
-      this.mode = "outbound";
-      this.speed = 15;
+      this.mode = "departing";
       this.notice("Lucy’s list · " + this.route.order.label + " flow", "start");
     }
   }
@@ -111,17 +126,22 @@ export class Run {
       aimX: 0, aimY: -1, shotTimer: 0, muzzle: 0, ring: 0, cooldown: 0, drag: 0
     });
     this.points += 250;
-    this.notice("Pack secured · Head home", "buy");
+    if (this.night === 0) {
+      this.detour = createDetour();
+      this.x = ROAD.lanes[2];
+      this.shake = 0;
+    }
+    this.notice(this.detour ? "Straight through · Right lane for detour" : "Pack secured · Head home", "buy");
     return true;
   }
   notice(text = "", sound = "", credit = 0) {
     this.events.push({ text, sound, credit });
   }
   score() {
-    return Math.max(0, Math.floor(this.points + (this.shop?.points || 0) + this.dist + this.leg * this.length));
+    return Math.max(0, Math.floor(this.points + (this.shop?.points || 0) + this.dist + this.leg * this.route.meters));
   }
   get finishDistance() {
-    return this.leg === 0 ? this.length - PARK_LEAD : this.length;
+    return this.length - (this.leg === 0 ? PARK_LEAD : HOME_LEAD);
   }
   reachStop() {
     if (this.mode === "outbound") {
@@ -135,10 +155,53 @@ export class Run {
       return;
     }
     if (this.mode !== "return") return;
-    this.dist = this.length;
-    this.speed = this.vx = this.ring = this.muzzle = 0;
-    this.actors = []; this.shots = []; this.popups = [];
-    this.mode = "won"; this.points += this.hull * 75; this.notice("", "win");
+    this.dist = this.finishDistance;
+    this.beginDriveway(false);
+  }
+  beginDriveway(leaving) {
+    const startSpeed = leaving ? 0 : this.speed;
+    this.driveway = {
+      leaving, elapsed:0, progress:0, laneX:leaving ? ROAD.lanes[2] : this.x,
+      duration:leaving ? 2.35 : clamp(2*HOME_LEAD / Math.max(startSpeed,1), 2.6, 3.8),
+      startSpeed, startAngle:leaving ? Math.PI/2 : this.lean*.17,
+      y:leaving ? DRIVEWAY_Y : PLAYER_Y, angle:leaving ? Math.PI/2 : this.lean*.17
+    };
+    if (leaving) this.x = DRIVEWAY_X;
+    this.mode = leaving ? "departing" : "arriving";
+    this.vx = this.lean = this.ring = this.muzzle = this.shake = this.invul = 0;
+    this.actors = []; this.shots = []; this.popups = []; this.stripes = [];
+    this.sparks = []; this.explosions = [];
+  }
+  driveHomePath(dt) {
+    const d = this.driveway;
+    d.elapsed += dt;
+    const t = clamp((d.elapsed - (d.leaving ? .25 : 0)) / d.duration, 0, 1);
+    const slope = d.startSpeed * d.duration / HOME_LEAD;
+    const p = parkingProgress(t,slope), across = DRIVEWAY_X - d.laneX;
+    const rise = PLAYER_Y - DRIVEWAY_Y;
+    d.progress = p;
+    // Both curves are tangent to the curb lane and to the garage door.
+    if (d.leaving) {
+      this.x = d.laneX + across*(1-p)**2;
+      d.y = DRIVEWAY_Y + rise*p*p;
+      d.angle = Math.atan2(across*(1-p),rise*p);
+      this.speed = 3*t*(1-t)*Math.hypot(across*(1-p),rise*p)/d.duration;
+    } else {
+      this.dist = this.length - HOME_LEAD*(1-p);
+      this.x = d.laneX + across*p*p;
+      d.y = DRIVEWAY_Y - HOME_LEAD*4*(1-p) + (rise + HOME_LEAD*4)*(1-p)**2;
+      d.angle = Math.atan2(across*p,(rise+HOME_LEAD*4)*(1-p)) + d.startAngle*(1-p)**8;
+      this.speed = HOME_LEAD / d.duration * (1-t)*(6*t+slope*(1-3*t));
+    }
+    if (d.elapsed < d.duration + (d.leaving ? .52 : .6)) return;
+    if (d.leaving) {
+      this.driveway = null;
+      this.mode = "outbound";
+    } else {
+      this.mode = "won";
+      this.points += this.hull * 75;
+      this.notice("", "win");
+    }
   }
   park(dt) {
     const p = this.parking, previous = this.dist;
@@ -146,7 +209,7 @@ export class Run {
     const t = Math.min(1, p.elapsed / p.duration);
     // Match the incoming speed, then finish the approach with zero forward and lateral speed.
     const slope = p.arrivalSpeed*p.duration/PARK_LEAD;
-    const progress = t*t*(3-2*t) + slope*t*(1-t)**2;
+    const progress = parkingProgress(t,slope);
     p.progress = progress;
     this.dist = this.length - PARK_LEAD * (1-progress);
     this.speed = PARK_LEAD/p.duration * (1-t) * (6*t+slope*(1-3*t));
@@ -199,14 +262,20 @@ export class Run {
     });
     this.nextCar = this.dist + this.route.traffic - 15 + this.random() * 34;
   }
+  spawnPursuitVehicle(kind, x) {
+    const cop = kind === "cop";
+    this.actors.push({kind, x, y:cop ? this.viewBottom+18 : this.viewTop-20,
+      hp:cop ? 2 : 3, age:0, pace:39+this.random()*6, kick:0, flash:0});
+  }
+  pursuitLane() {
+    const side = this.x > BLOCK_CENTER ? -1 : 1;
+    return clamp(this.x + side*(28+this.random()*29),77,243);
+  }
   spawnEnemy() {
     const kind = (this.enemyIndex + this.leg) % 2 ? "gang" : "cop";
-    const dir = this.x > 160 ? -1 : 1;
-    const x = clamp(this.x + dir * (28 + this.random() * 29), 77, 243);
-    const vehicle = (type, px) => ({ kind: type, x: px, y: type === "cop" ? this.viewBottom + 18 : this.viewTop - 20,
-      hp: type === "cop" ? 2 : 3, age: 0, pace: 39 + this.random() * 6, kick: 0, flash: 0 });
-    this.actors.push(vehicle(kind, x));
-    if (this.night === 2 && this.enemyIndex % 3 === 1) this.actors.push(vehicle("cop", 320 - x));
+    const x = this.pursuitLane();
+    this.spawnPursuitVehicle(kind,x);
+    if (this.night === 2 && this.enemyIndex % 3 === 1) this.spawnPursuitVehicle("cop",320-x);
     if (this.enemyIndex === 0 && this.leg === 0) this.notice("Cruiser on your tail!", "siren");
     this.enemyIndex++;
     this.heat = Math.min(3, Math.max(this.heat, 1 + this.leg + Number(this.dist > 360 || this.night === 2)));
@@ -349,10 +418,112 @@ export class Run {
     // A nose-to-nose van impact rebounds along the road. Only a lateral shove is a curb takedown.
     if (a.kind === "gang") this.shove(a, 0, -27);
     else this.shove(a, (side || 1) * (hostile(a) ? 115 : 60), 26);
+    this.damageCar("Fender bender!");
+  }
+  damageCar(message) {
     this.hull--; this.invul = 1.8; this.drag = .62; this.shake = .26;
     this.burst(this.x, PLAYER_Y - 5, "#ffbe78", 13);
-    this.notice(this.hull === 1 ? "Last heart!" : "Fender bender!", "hit");
+    this.notice(this.hull === 1 ? "Last heart!" : message, "hit");
     if (this.hull <= 0) { this.mode = "lost"; this.speed = 0; this.notice("", "lose"); }
+  }
+  beginCorner(leg) {
+    const d = this.detour;
+    d.corner = leg;
+    d.entryX = this.x;
+    this.dist = leg.meters;
+    this.mode = "detourTurn";
+    this.vx = this.lean = this.ring = this.muzzle = 0;
+    this.shots = [];
+    this.notice(leg.id === "turnOff" ? "Right on Dock Street" : leg.id === "turnNorth" ? "Left into the neighborhood" :
+      leg.id === "turnBack" ? "Left on Bay Street" : "Right on Main · Harbor Row");
+  }
+  roundCorner(dt) {
+    const d = this.detour, corner = d.corner;
+    this.speed += clamp(20-this.speed,-24*dt,24*dt);
+    this.dist = Math.min(corner.end,this.dist+this.speed*dt);
+    const t = (this.dist-corner.meters)/corner.length;
+    // Ease the car away from the curb and hand back the wheel on the new street.
+    this.x = d.entryX+(BLOCK_CENTER-d.entryX)*t*t*(3-2*t);
+    if (this.dist < corner.end) return;
+    d.corner = null;
+    this.mode = "return";
+    if (corner.id === "merge") {
+      this.resumeTraffic("Back on Harbor Row · Head home");
+    } else {
+      this.notice(corner.id === "turnNorth" ? "Your wheel · Maple left or Cedar right" :
+        corner.id === "turnOff" ? "Dock Street · Left ahead" : "Bay Street · Right on Main ahead");
+    }
+  }
+  resumeTraffic(message) {
+    this.detour.cleared = true;
+    this.nextCar = this.dist+12; this.nextEnemy = this.dist+45; this.nextCrew = this.dist+31;
+    const mainMeters = this.dist - (this.detour.route === "detour" ? DETOUR_EXTRA : 0);
+    while (HAZARDS[this.crossIndex]?.at < mainMeters) this.crossIndex++;
+    this.notice(message,"arrive");
+  }
+  drivePicket(previous) {
+    const d = this.detour, contactsBefore = d.contacts;
+    for (const person of d.crowd) {
+      if (person.hitAt !== null) continue;
+      // Sweep the front bumper across the row so a fast pass still registers once.
+      if (previous+1 > person.meters || this.dist+4.5 < person.meters || Math.abs(this.x-person.x)>11) continue;
+      person.hitAt = this.time;
+      person.force = clamp(this.speed/23,.65,1.30);
+      person.direction = Math.sign(person.x-this.x) || (person.style%2 ? 1 : -1);
+      d.contacts++;
+    }
+    if (d.contacts > contactsBefore) {
+      this.heat = 3;
+      this.shake = .10;
+      const called = d.contacts >= 3 ? 2 : 1;
+      if (called>d.backupCalled) {
+        if (!d.backupCalled) d.nextBackup = this.dist+16;
+        d.backupCalled = called;
+        this.notice(called===1 ? "Dispatch · Cruiser requested on Main!" : "Dispatch · Send another unit!","siren");
+      } else this.notice("Placard airborne!","oops");
+    }
+    if (this.dist >= PICKET_GROUPS.at(-1).end+32) this.resumeTraffic("Last picket line cleared · Head home");
+  }
+  driveDetour(dt,previous) {
+    const d = this.detour;
+    if (!d.route) {
+      if (this.dist < CHOICE_AT) return;
+      d.route = this.x >= TURN_LANE ? "detour" : "main";
+      if (d.route === "detour") this.length += DETOUR_EXTRA;
+      else this.notice("Main Street · Three picket lines ahead");
+    }
+    if (d.route === "main") { this.drivePicket(previous); return; }
+    const leg = detourLeg(this.dist);
+    if (leg?.turn) { this.beginCorner(leg); return; }
+    if (leg?.id === "dock" || leg?.id === "bay") {
+      const margin = CONNECTOR_HALF_WIDTH-10;
+      this.x = clamp(this.x,BLOCK_CENTER-margin,BLOCK_CENTER+margin);
+      return;
+    }
+    if (leg?.id !== "neighborhood") return;
+    if (!d.street && this.dist >= FORK_AT) {
+      d.street = this.x < BLOCK_CENTER ? "maple" : "cedar";
+      this.notice(STREET_NAMES[d.street] + (d.street === "maple" ? " · Trash day" : " · Watch the driveways"), "dodge");
+    }
+    if (!d.street) return;
+    const island = islandHalfWidth(this.dist);
+    const barrier = island + Math.min(8,island);
+    this.x = d.street === "maple" ? Math.min(this.x,BLOCK_CENTER-barrier) : Math.max(this.x,BLOCK_CENTER+barrier);
+    for (const h of d.hazards) {
+      if (h.street !== d.street || this.dist < h.meters-45) continue;
+      h.age += dt;
+      if (h.hit || Math.abs(this.dist-h.meters)*4 > 19) continue;
+      const van = h.kind === "van";
+      if (Math.abs(hazardPose(h).x-this.x) > (van ? 22 : 13)) continue;
+      h.hit = true;
+      this.bumps++;
+      if (van) {
+        if (this.invul<=0) this.damageCar("Reversing van!");
+      } else {
+        this.drag = .9; this.points -= 20; this.shake = .12;
+        this.notice("Wheelie bin! −20", "oops");
+      }
+    }
   }
   updateActor(a, dt, roadSpeed) {
     if (a.dead) return;
@@ -406,6 +577,10 @@ export class Run {
     }
   }
   tick(dt, input = {}) {
+    if (this.mode === "detourTurn") { this.time += dt; this.roundCorner(dt); return; }
+    if (this.mode === "departing" || this.mode === "arriving") {
+      this.time += dt; this.driveHomePath(dt); return;
+    }
     if (this.mode === "parking") { this.time += dt; this.park(dt); return; }
     if (this.mode === "pharmacy") {
       this.time += dt;
@@ -423,6 +598,7 @@ export class Run {
     const targetSpeed = this.drag > 0 ? 10 : 21 + throttle * (throttle > 0 ? 13 : 12);
     const delta = (targetSpeed < this.speed ? 60 : 45) * dt;
     this.speed += clamp(targetSpeed - this.speed, -delta, delta);
+    const previous = this.dist;
     this.dist += this.speed * dt;
     const roadSpeed = this.speed * 4;
     const steer = clamp(input.steer ?? (Number(!!input.right) - Number(!!input.left)), -1, 1);
@@ -437,12 +613,25 @@ export class Run {
     if (input.fire) this.fire();
     if (input.horn) this.blast();
     if (this.dist >= this.finishDistance) { this.reachStop(); return; }
-    if (this.dist >= this.nextCar && this.dist < this.finishDistance - 40) this.spawnCar();
-    if (this.dist >= this.nextEnemy && this.dist < this.finishDistance - 55) this.spawnEnemy();
-    if (this.dist >= this.nextCrew && this.dist < this.finishDistance - 49) this.spawnCrew();
-    const cross = HAZARDS[this.crossIndex];
-    if (cross && this.dist >= cross.at && this.dist < this.finishDistance - 35) {
-      this.spawnCivilian(cross); this.crossIndex++;
+    if (this.detour && !this.detour.cleared) {
+      this.driveDetour(dt,previous);
+      if (this.mode === "detourTurn") return;
+    } else {
+      if (this.dist >= this.nextCar && this.dist < this.finishDistance - 40) this.spawnCar();
+      if (this.dist >= this.nextEnemy && this.dist < this.finishDistance - 55) this.spawnEnemy();
+      if (this.dist >= this.nextCrew && this.dist < this.finishDistance - 49) this.spawnCrew();
+      const cross = HAZARDS[this.crossIndex];
+      const mainMeters = this.dist - (this.detour?.route === "detour" ? DETOUR_EXTRA : 0);
+      if (cross && mainMeters >= cross.at && this.dist < this.finishDistance - 35) {
+        this.spawnCivilian(cross); this.crossIndex++;
+      }
+    }
+    const d = this.detour;
+    if (d && d.backupSent < d.backupCalled && this.dist >= d.nextBackup) {
+      this.spawnPursuitVehicle("cop",this.pursuitLane());
+      d.backupSent++;
+      d.nextBackup = this.dist+58;
+      this.notice("Backup cruiser on your tail!","siren");
     }
     this.updateShots(dt);
     for (const stripe of this.stripes) stripe.y += roadSpeed * dt;

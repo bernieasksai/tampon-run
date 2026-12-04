@@ -1,4 +1,4 @@
-import { clamp, controllable, PLAYER_Y } from "./engine.js";
+import { clamp, controllable, PLAYER_Y, streetPan } from "./engine.js";
 import { pharmacyCamera } from "./pharmacy.js";
 
 const keys = new Set([
@@ -116,7 +116,7 @@ export class Controls {
       const shop=game.shop, camera=pharmacyCamera(shop,surface.width,surface.height);
       return {x:x+camera.x-shop.player.x,y:y+camera.y-shop.player.y};
     }
-    return {x:x-surface.width/2+160-game.x,y:y+game.viewTop-PLAYER_Y};
+    return {x:x-surface.width/2+160+streetPan(game,surface.width)-game.x,y:y+game.viewTop-PLAYER_Y};
   }
   keyDown(event) {
     if (!controllable(this.game.mode) || !keys.has(event.code)) return;

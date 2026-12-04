@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {Run, PACK_COST, PARK_LEAD, PARK_X, ROAD} from "../docs/engine.js";
+import {Run, PACK_COST, PARK_LEAD, PARK_X, ROAD, PLAYER_Y, DRIVEWAY_X, DRIVEWAY_Y, streetPan} from "../docs/engine.js";
 import {FLOW_PACKS, ROUTES} from "../docs/campaign.js";
 import {hitTime} from "../docs/geometry.js";
 import {Pharmacy, CLOSING_TIME, SHOP_HEARTS, pharmacyCamera} from "../docs/pharmacy.js";
@@ -12,7 +12,8 @@ function enter(bear=false,night=0) {
   const g=new Run(()=>bear ? .2 : .8);
   g.start(night);
   g.answerLucy(); g.answerLucy();
-  g.dist=g.finishDistance-.02;
+  g.tick(4);
+  g.speed=21;g.dist=g.finishDistance-.02;
   g.tick(dt);
   while(g.mode==="parking") g.tick(dt);
   assert.equal(g.mode,"entrance");
@@ -70,8 +71,10 @@ test("three real encounters, Lucy’s chosen pack and the till gate every road t
     assert.ok(g.buy());assert.equal(g.buy(),false);
     assert.equal(g.boughtFlow,g.route.order.id);
     assert.equal(g.cash,2000-PACK_COST);assert.equal(g.points,250+shop.points);
+    if(night===0)assert.equal(g.detour.route,null);
     assert.equal(g.mode,"return");assert.equal(g.hull,2);
-    g.dist=g.length-.02;g.tick(dt);
+    g.dist=g.finishDistance-.02;g.tick(dt);
+    assert.equal(g.mode,"arriving");g.tick(6);
     assert.equal(g.mode,"won");
   }
 });
@@ -84,7 +87,8 @@ test("every night waits for Lucy’s two lines and pins its own order through re
     g.answerLucy();assert.equal(g.mode,"request");assert.equal(g.route.order.id,flow);
     assert.match(g.route.request,new RegExp(flow+" flow","i"));
     g.tick(100,{gas:true});assert.deepEqual([g.dist,g.time,g.cash,g.hull],untouched);
-    g.answerLucy();assert.equal(g.mode,"outbound");g.tick(dt);assert.ok(g.dist>0);
+    g.answerLucy();assert.equal(g.mode,"departing");g.tick(4);
+    assert.equal(g.mode,"outbound");g.tick(dt);assert.ok(g.dist>0);
     g.reachStop();g.tick(6);g.enterPharmacy();
     const s=g.shop;assert.equal(s.order.id,flow);
     assert.equal(g.choosePack(flow),false);s.time=CLOSING_TIME;g.tick(dt);
@@ -92,11 +96,39 @@ test("every night waits for Lucy’s two lines and pins its own order through re
     assert.equal(g.hull,5);
   }
 });
+test("the coupe backs into the lane and returns to the same driveway before delivery",()=>{
+  for (const x of [ROAD.left+8,ROAD.right-8]) {
+    const g=new Run();g.start();g.answerLucy();g.answerLucy();
+    const framing=streetPan(g,250);
+    assert.equal(g.x,DRIVEWAY_X);assert.equal(g.driveway.y,DRIVEWAY_Y);
+    for(const mode of ["departing","arriving"]){
+      if (mode==="arriving") {
+        Object.assign(g,{mode:"return",leg:1,pack:true,boughtFlow:"light",x,hull:2,speed:34});
+        g.reachStop();
+      }
+      g.tick(.5);const pose=[g.x,g.driveway.y,g.driveway.angle];
+      g.pause();g.tick(40);assert.deepEqual([g.x,g.driveway.y,g.driveway.angle],pose);g.resume();
+      for(let frames=0;g.mode===mode && frames<700;frames++){
+        g.fire();g.blast();g.tick(dt,{steer:-1,throttle:1,fire:true,horn:true});
+      }
+      assert.equal(g.shots.length,0);assert.equal(g.blasted,0);
+      if (mode==="departing") {
+        assert.equal(g.mode,"outbound");assert.equal(g.x,ROAD.lanes[2]);assert.equal(g.dist,0);
+      } else {
+        assert.equal(g.mode,"won");assert.equal(g.x,DRIVEWAY_X);assert.equal(g.driveway.y,DRIVEWAY_Y);
+        assert.equal(g.dist,g.length);assert.equal(g.hull,2);assert.equal(g.boughtFlow,"light");
+        assert.equal(streetPan(g,250),framing);assert.equal(g.events.filter(e=>e.sound==="win").length,1);
+        assert.ok(DRIVEWAY_Y<PLAYER_Y);
+      }
+    }
+  }
+});
 test("auto-parking takes over early from either edge, signals a turn and stops at the storefront",()=>{
   for(const [night,startX] of [[0,ROAD.left+8],[1,180],[2,ROAD.right-8]]) {
     const g=new Run(()=>.5);g.start(night);g.answerLucy();g.answerLucy();
+    g.tick(4);
     const finish=ROUTES[night].meters;
-    g.x=startX;g.hull=2;g.dist=g.finishDistance-.1;
+    g.x=startX;g.hull=2;g.speed=21;g.dist=g.finishDistance-.1;
     g.tick(dt);assert.equal(g.mode,"parking");assert.equal(g.dist,finish-PARK_LEAD);
     assert.equal(g.x,startX);assert.equal(g.enterPharmacy(),false);
     const before=g.time;
